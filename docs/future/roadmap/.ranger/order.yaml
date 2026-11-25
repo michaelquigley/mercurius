@@ -3,5 +3,5 @@ researching:
   - quorums.md
   - implementation-divergence-review.md
 horizon:
+  - claude-code-rejects-a-schema-that-names-the-2020-12-draft.md
 building:
-  - bind-project-data-through-dd.md
