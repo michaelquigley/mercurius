@@ -61,7 +61,6 @@ type StartReviewRoundResponse struct {
 	StartedAt      time.Time
 	StatusPath     string
 	MonitorCommand string
-	NextAction     string
 }
 
 // CollectedRoundResponse returns one completed round.
@@ -103,7 +102,7 @@ type RecordRoundNotesRequest struct {
 	Decisions   []Decision
 }
 
-// Decision records one human disposition for a reviewer ref.
+// Decision records one disposition for a reviewer ref.
 type Decision struct {
 	Ref         string
 	Disposition string

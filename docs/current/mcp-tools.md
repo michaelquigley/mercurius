@@ -13,6 +13,8 @@ The server holds no session state between calls. Each valid request reads the co
 
 Every tool except `open_session` requires a string `session_id`. A malformed id string reaches the broker and returns `not_found`. Omitted arguments and a whole arguments value of `null` are treated as an empty object. Inside the arguments object, unknown keys and explicit `null` values are rejected, including in nested objects. Where a tool takes `round_number`, it accepts positive integers written without a decimal point or exponent.
 
+A successful result carries the same JSON as text content and as `structuredContent`.
+
 Expected broker failures and invalid arguments are returned as tool error results with structured content:
 
 ```json
@@ -24,6 +26,8 @@ Expected broker failures and invalid arguments are returned as tool error result
   }
 }
 ```
+
+The text content of an error result carries only the code, the message, and the cause when there is one. Diagnostics such as `monitor_command`, `raw_path`, `notes_path`, and `valid_refs` are in `structuredContent.error.details`.
 
 If an argument fails schema validation, the result has `isError: true`, `error.code: "user_error"`, and `error.message: "arguments failed schema validation"`. The validator's reason is in `error.details.cause`. Invalid JSON, duplicate keys, and values that fail strict binding also return `user_error` with a cause.
 
@@ -55,16 +59,16 @@ Response includes `session_id`, `opened_at`, `max_findings`, and the `review_con
 
 Starts one background review round and returns immediately. The request requires a nonempty `artifacts` array. Each entry requires a string `name` and an absolute `path`. Artifacts are scoped to the round.
 
-The reviewer (from the user-level config, or the project's `reviewer_override`), `max_findings`, and calibration (`review_context`, `review_focus`, `settled_decisions`) are resolved at the start of this round and recorded in the round's `_run.json`, the reviewer with its `reviewer_source`, so edits between rounds take effect immediately with no session reopen. The round also snapshots the exact config bytes it read to `_config.yaml` in the round directory, beside the rendered `_prompt.md`.
+The reviewer (from the user-level config, or the project's `reviewer_override`), `max_findings`, and calibration (`review_context`, `review_focus`, `settled_decisions`) are resolved at the start of this round, so edits between rounds take effect immediately with no session reopen. The round's `_run.json` records the reviewer with its `reviewer_source`, `max_findings`, and whether review context and focus were present. The calibration values themselves are in `_config.yaml`, the exact project config bytes the round read, and in the rendered `_prompt.md`, both in the round directory.
 
 Everything is checked before the round is handed to its runner, and a failure leaves no round behind:
 
-- a missing, mid-edit, or unreadable YAML is a `user_error`; fix the file and start the round again;
+- a missing `mercurius.yaml`, or a config file that is mid-edit or unreadable, is a `user_error`; fix the file and start the round again. A missing user-level config is not an error when a reviewer is otherwise configured;
 - no reviewer configured anywhere is a `user_error` naming the user-level config path, where the `reviewer` block belongs;
 - a closed session is a `conflict`; artifact problems are a `user_error`;
 - another round running anywhere in the project, in this session or any other, is a `conflict`.
 
-The launch `conflict` names the running round in its `details`: `running_session_id`, `running_round_number`, `started_at`, `running_for`, `runner_pid`, `started_by_this_server` (whether the server answering started it), the `monitor_command` for that session, and a `next_action` saying to wait and then call `collect_round` on that session. The round is not lost; collect it rather than relaunching, and do not open a new session to get around the refusal.
+The launch `conflict` names the running round in its `details`: `running_session_id`, `running_round_number`, `started_at`, `running_for`, `runner_pid` (once the runner has recorded it), `started_by_this_server` (whether the server answering started it), and the `monitor_command` for that session. If the lock's note cannot be read, `details` is empty. The running round is unaffected, and `collect_round` on its session returns it once it finishes. A new session does not get around the limit.
 
 A round that fails keeps its number and its directory, so a retry after a failed round 2 is round 3.
 
@@ -80,13 +84,13 @@ Request:
 }
 ```
 
-Response includes `round_number`, `state` (`running`), `reviewer` (the resolved reviewer block the round runs with: `name`, `impl`, `model`, `binary_path`, `extra_args`, `timeout`, and `source`, either `user config` or `project override`), `started_at`, `status_path` (the round's `_state.json`), `monitor_command`, and a `next_action` hint. The design agent should tell the user to monitor and re-engage when the round completes. When the round runs on a project override, `next_action` also tells the agent to tell the user so.
+Response includes `round_number`, `state` (`running`), `reviewer` (the resolved reviewer block the round runs with: `name`, `impl`, `model`, `binary_path`, `extra_args`, `timeout`, and `source`, either `user config` or `project override`), `started_at`, `status_path` (the round's `_state.json`), `session_id`, and `monitor_command`.
 
-There is no separate `round_status` tool; to check progress, call `collect_round`. If the round is still running, it returns a `conflict` error with the status path embedded in `details`.
+There is no separate `round_status` tool; to check progress, call `collect_round`.
 
 ## `collect_round`
 
-Returns a completed round result with triage guidance. The result is read from the round's `_run.json` and `_review.json`, so it is answered the same by any server process.
+Returns a completed round result with a triage view of the review. The result is read from the round's `_run.json` and `_review.json`, so it is answered the same by any server process.
 
 Request:
 
@@ -102,19 +106,18 @@ Response includes:
 - `reviewers`: decoded reviewer JSON objects and usage notes.
 - `triage.findings`: blocking concerns and questions, in reviewer-emitted order. An empty list is `[]`.
 - `triage.advisory_notes`: non-blocking polish. An empty list is `[]`.
-- `triage.next_finding`: default first blocking finding (highest severity, ties broken by id). The field is omitted when there are no blocking findings.
-- `triage.guidance`: instructions for the design agent on how to walk findings.
-- `next_action`: a one-line summary of what the agent should do next.
+- `triage.next_finding`: the highest-ranked concern (highest severity, ties broken by id), or a question when there are no concerns. The field is omitted when there are no blocking findings.
+- `triage.total_findings` and `triage.remaining_findings`: the number of blocking findings, and the number besides `next_finding`.
 
-`triage.guidance` and `next_action` direct the agent to walk findings one at a time, compressing each finding and its proposed solution to the plainest, fewest-words version, presenting it, and then stopping to wait for the user's decision before acting (confidence that the agent can predict the decision is not consent). The agent implements only after the user responds, then stops again before moving to the next finding.
+`triage` is computed from the stored review. It does not track progress through the findings, and recorded decisions change neither it nor the reviewer's verdict.
 
-If the round is still running, the tool returns `conflict`. The agent should ask the user to monitor and re-engage after completion.
+If the round is still running, the tool returns `conflict` with `session_id`, `round_number`, `status_path`, and `monitor_command` in `details`.
 
 If the round failed, the tool returns the stored failure as a tool error, for as long as the round directory exists: the round's code (`reviewer_failed` or `internal_error`) and message, with `round_number`, `state_path`, and, when the reviewer produced output, `raw_path` pointing at `_raw.txt` added to its `details`. `details.reason` is `timeout` for a round that hit its timeout and `runner_lost` for a round whose runner was gone.
 
 ## `record_round_notes`
 
-Records commentary and human decisions for a completed round. Notes are written to `_notes.json` and its human twin `_notes.md` inside the round directory; the round log itself is immutable. A running round answers `conflict`, and so does a failed round, which has no findings to decide.
+Records commentary and decisions for a completed round. Notes are written to `_notes.json` and its human twin `_notes.md` inside the round directory; the round log itself is immutable. A running round answers `conflict`, and so does a failed round, which has no findings to decide.
 
 Request:
 
@@ -129,11 +132,24 @@ Request:
 }
 ```
 
-The request requires `round_number` of at least 1. `commentary` and `decisions` are optional fields, and the call must supply some commentary or at least one decision. Each decision requires `ref` and `disposition`, with an optional `note`. The schema accepts dispositions `fixed`, `rejected`, and `deferred`. Include the full `decisions` array on the first call. Decision refs must match a concern, question, or advisory note ID from this round. An unknown ref returns the valid refs in the error `details`. Another call on the same round rewrites the notes files. Decisions are scoped to the round.
+The request requires `round_number` of at least 1. `commentary` and `decisions` are optional fields, and the call must supply some commentary or at least one decision. Each decision requires `ref` and `disposition`, with an optional `note`. The schema accepts dispositions `fixed`, `rejected`, and `deferred`. Decision refs must match a concern, question, or advisory note ID from this round. An unknown ref is a `user_error` with the accepted ids in `details.valid_refs`. Decisions are scoped to the round.
+
+Each successful call replaces the round's commentary and decisions. Whatever is not sent again is cleared, so a commentary-only call drops earlier decisions. Recording notes is optional: starting another round and closing the session do not require it.
+
+Response fields: `round_number`, `log_path` (the round's `_notes.md`), `commentary_recorded`, and `decisions_recorded`.
+
+A failed write answers `internal_error` with the file in `details.notes_path`. Which file it names says what has happened:
+
+- `_notes.json`: the replacement was not applied, and the previous commentary and decisions stand.
+- `_notes.md`: the replacement already counts. `_notes.json` is written first, and `session_status` and the synopsis at close read it.
+
+After correcting the write problem, send the complete intended commentary and decisions again. That refreshes both files.
+
+A closed session still accepts notes. They update the notes files and `session_status`, and leave the synopsis written at close unchanged.
 
 ## `close_session`
 
-Closes a session and writes a human-readable `_synopsis.md` at the session root that summarizes every round, failed rounds included, with each round's state, reviewer, calibration presence, findings, and any recorded decisions. The synopsis is rendered from the session directory, so any server process can close any session. A round still running answers `conflict`. The response includes the absolute path to the synopsis so callers can open it directly.
+Closes a session and writes a human-readable `_synopsis.md` at the session root that summarizes every round, failed rounds included, with each round's state, reviewer, calibration presence, findings, and any recorded decisions. The synopsis is rendered from the session directory, so any server process can close any session. A round still running answers `conflict`. The response includes the absolute path to the synopsis so callers can open it directly. The synopsis is written once: notes recorded afterward do not change it.
 
 Request:
 

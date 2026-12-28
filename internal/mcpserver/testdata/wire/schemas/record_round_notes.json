@@ -2,11 +2,11 @@
   "additionalProperties": false,
   "properties": {
     "commentary": {
-      "description": "free-form human commentary for the round.",
+      "description": "free-form markdown commentary for the round. it replaces any earlier commentary, and omitting it clears it.",
       "type": "string"
     },
     "decisions": {
-      "description": "one entry per reviewer finding triaged this round; include the full array on the first call rather than a later one.",
+      "description": "the round's complete set of decisions. it replaces any earlier set, and omitting it clears them.",
       "items": {
         "additionalProperties": false,
         "properties": {
@@ -20,7 +20,7 @@
             "type": "string"
           },
           "note": {
-            "description": "optional human note explaining the decision.",
+            "description": "optional note explaining the decision.",
             "type": "string"
           },
           "ref": {

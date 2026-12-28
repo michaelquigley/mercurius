@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/michaelquigley/mercurius/internal/broker"
 	"github.com/michaelquigley/mercurius/internal/config"
 	"github.com/michaelquigley/mercurius/internal/reviewer"
+	"github.com/michaelquigley/mercurius/internal/runlock"
 	"github.com/michaelquigley/mercurius/internal/runner"
 	"github.com/michaelquigley/mercurius/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -80,9 +82,6 @@ func TestDummyReviewFlow(t *testing.T) {
 	}
 	if len(round1.Manifest) != 1 || round1.Manifest[0].Name != "design.md" {
 		t.Fatalf("manifest = %+v", round1.Manifest)
-	}
-	if !strings.Contains(round1.NextAction, "pause") {
-		t.Fatalf("round next action = %q", round1.NextAction)
 	}
 	if round1.Triage.TotalFindings != 0 || round1.Triage.RemainingFindings != 0 || len(round1.Triage.Findings) != 0 || round1.Triage.NextFinding != nil {
 		t.Fatalf("no-finding triage = %+v", round1.Triage)
@@ -319,7 +318,11 @@ func TestAsyncReviewTools(t *testing.T) {
 			"round_number": 1,
 		},
 	})
-	assertToolError(t, collectResult, err, broker.CodeConflict)
+	running := assertToolError(t, collectResult, err, broker.CodeConflict)
+	keys := slices.Sorted(maps.Keys(running.Details))
+	if want := []string{"monitor_command", "round_number", "session_id", "status_path"}; !slices.Equal(keys, want) {
+		t.Fatalf("still-running details = %v, want %v", keys, want)
+	}
 
 	// a second launch, even from a new session, is refused and names the round.
 	otherSession, _ := openTestSession(t, ctx, client)
@@ -381,20 +384,6 @@ func TestCollectRoundTriageConcernFirst(t *testing.T) {
 	}
 	if finding.ReviewerName != "triage" || finding.Ref != "C-1" || finding.Kind != "concern" {
 		t.Fatalf("next finding identity = %+v", finding)
-	}
-	for _, want := range []string{
-		"present all entries in triage.findings",
-		"walk findings one at a time",
-		// radical compression is the stated default
-		"plainest, fewest-words version",
-		// the decision gate sits before the action
-		"stop and wait for the user's decision before acting",
-		"confidence that you can predict their decision is not consent",
-		"Implement only after they respond",
-	} {
-		if !strings.Contains(collected.Triage.Guidance, want) {
-			t.Fatalf("triage guidance missing %q:\n%s", want, collected.Triage.Guidance)
-		}
 	}
 }
 
@@ -764,7 +753,7 @@ func TestCollectRoundTriageAdvisoryNotes(t *testing.T) {
 	sessionID, artifactPath := openTestSession(t, ctx, client)
 
 	collected := startAndCollectRoundTool(t, ctx, client, sessionID, artifactPath)
-	if collected.Triage.TotalFindings != 0 || len(collected.Triage.Findings) != 0 || collected.Triage.NextFinding != nil {
+	if collected.Triage.TotalFindings != 0 || collected.Triage.RemainingFindings != 0 || len(collected.Triage.Findings) != 0 || collected.Triage.NextFinding != nil {
 		t.Fatalf("blocking triage = %+v", collected.Triage)
 	}
 	if len(collected.Triage.AdvisoryNotes) != 1 {
@@ -774,9 +763,135 @@ func TestCollectRoundTriageAdvisoryNotes(t *testing.T) {
 	if note.ReviewerName != "triage" || note.Ref != "A-1" || note.Note != "shorten one paragraph" || note.Rationale != "easier to scan" {
 		t.Fatalf("advisory note = %+v", note)
 	}
-	if !strings.Contains(collected.NextAction, "no blocking findings") {
-		t.Fatalf("next action = %q", collected.NextAction)
+}
+
+// the tools describe their inputs, effects, and recovery. none of them scripts
+// the caller's conversation.
+func TestToolMetadataPrescribesNoConversation(t *testing.T) {
+	ctx, client := newTestClient(t)
+	result, err := client.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
 	}
+	descriptions := map[string]string{}
+	for _, tool := range result.Tools {
+		descriptions[tool.Name] = tool.Description
+		metadata := strings.ToLower(tool.Description + " " + string(marshalWireJSON(t, tool.InputSchema)))
+		for _, banned := range []string{"tell the user", "ask the user", "pause", "walk", "one at a time", "human decision"} {
+			if strings.Contains(metadata, banned) {
+				t.Errorf("'%s' metadata contains '%s': %s", tool.Name, banned, metadata)
+			}
+		}
+	}
+	for _, want := range []string{
+		"replaces the round's commentary and decisions",
+		"a commentary-only call drops earlier decisions",
+		"recording notes is optional",
+		"details.notes_path",
+		"details.valid_refs",
+		"leave the written synopsis unchanged",
+	} {
+		if !strings.Contains(descriptions["record_round_notes"], want) {
+			t.Errorf("record_round_notes description is missing '%s'", want)
+		}
+	}
+}
+
+// a launch refused by a lock whose note names no round still refuses, with
+// nothing in details.
+func TestLaunchConflictWithoutUsableLockNote(t *testing.T) {
+	for name, note := range map[string]string{"no note": "", "unreadable note": "not json"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, client, configPath := newTestClientWith(t, fixedReviewer{raw: validReviewOutput()}, baseTestConfig)
+			sessionID, artifactPath := openTestSession(t, ctx, client)
+			logDestination := filepath.Join(filepath.Dir(configPath), "reviews")
+			lock, err := runlock.Take(logDestination)
+			if err != nil {
+				t.Fatalf("take lock: %v", err)
+			}
+			defer lock.Release()
+			writeConfigFile(t, store.LockPath(logDestination), note)
+
+			result := callWireTool(t, ctx, client, "start_review_round", map[string]any{
+				"session_id": sessionID,
+				"artifacts":  []map[string]any{{"name": "design.md", "path": artifactPath}},
+			})
+			assertToolError(t, result, nil, broker.CodeConflict)
+			want := `{"error":{"code":"conflict","details":{},"message":"a review round is already running in this project"}}`
+			if got := marshalWireJSON(t, result.StructuredContent); !reflect.DeepEqual(decodeWireJSON(t, got), decodeWireJSON(t, []byte(want))) {
+				t.Fatalf("structured = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// the error text carries the code, message, and cause. the diagnostics a caller
+// acts on are in the structured details.
+func TestErrorRepresentations(t *testing.T) {
+	text := func(t *testing.T, result *mcp.CallToolResult) string {
+		t.Helper()
+		if len(result.Content) != 1 {
+			t.Fatalf("content = %+v", result.Content)
+		}
+		return result.Content[0].(*mcp.TextContent).Text
+	}
+
+	t.Run("failed review with raw output", func(t *testing.T) {
+		ctx, client := newTestClientWithFixedReviewer(t, json.RawMessage(`{"verdict":"unknown"}`))
+		sessionID, artifactPath := openTestSession(t, ctx, client)
+		started := startRoundTool(t, ctx, client, sessionID, artifactPath)
+
+		var result *mcp.CallToolResult
+		var payload ToolErrorOutput
+		deadline := time.After(5 * time.Second)
+		for {
+			result = callWireTool(t, ctx, client, "collect_round", map[string]any{"session_id": sessionID, "round_number": started.RoundNumber})
+			if !result.IsError {
+				t.Fatalf("expected a failed round, got %+v", result.StructuredContent)
+			}
+			payload = bindStructured[ToolErrorOutput](t, result)
+			if payload.Error.Code != broker.CodeConflict {
+				break
+			}
+			select {
+			case <-deadline:
+				t.Fatal("the round did not finish")
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+
+		cause, _ := payload.Error.Details["cause"].(string)
+		if payload.Error.Code != broker.CodeReviewerFailed || cause == "" {
+			t.Fatalf("error = %+v", payload.Error)
+		}
+		if got, want := text(t, result), payload.Error.Code+": "+payload.Error.Message+"\ncause: "+cause; got != want {
+			t.Fatalf("text = %q, want %q", got, want)
+		}
+		rawPath, _ := payload.Error.Details["raw_path"].(string)
+		if rawPath == "" || readFileContent(t, rawPath) != `{"verdict":"unknown"}` {
+			t.Fatalf("raw_path = '%s'", rawPath)
+		}
+	})
+
+	t.Run("unknown decision ref", func(t *testing.T) {
+		ctx, client := newTestClientWithFixedReviewer(t, reviewOutputWithConcernAndQuestion())
+		sessionID, artifactPath := openTestSession(t, ctx, client)
+		startAndCollectRoundTool(t, ctx, client, sessionID, artifactPath)
+
+		result := callWireTool(t, ctx, client, "record_round_notes", map[string]any{
+			"session_id":   sessionID,
+			"round_number": 1,
+			"decisions":    []map[string]any{{"ref": "bogus", "disposition": "fixed"}},
+		})
+		payload := assertToolError(t, result, nil, broker.CodeUserError)
+		if got, want := text(t, result), "user_error: decision ref is unknown"; got != want {
+			t.Fatalf("text = %q, want %q", got, want)
+		}
+		refs, ok := payload.Details["valid_refs"].([]any)
+		if !ok || !slices.Equal(refs, []any{"C-1", "Q-1"}) {
+			t.Fatalf("valid_refs = %v", payload.Details["valid_refs"])
+		}
+	})
 }
 
 // baseTestConfig is a project mercurius.yaml. the reviewer lives in a

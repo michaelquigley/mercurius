@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -89,6 +90,7 @@ func TestWireLifecycle(t *testing.T) {
 		if result.IsError || result.StructuredContent == nil {
 			t.Fatalf("expected structured result for '%s', got %+v", name, result)
 		}
+		checkTextMatchesStructured(t, name, result)
 		checkWireGolden(t, "results/"+name, normalizer.structured(t, result))
 	}
 	checkError := func(code string, result *mcp.CallToolResult) {
@@ -200,6 +202,21 @@ func TestWireInputSchemas(t *testing.T) {
 	}
 	for _, tool := range result.Tools {
 		checkWireGolden(t, "schemas/"+tool.Name, decodeWireJSON(t, marshalWireJSON(t, tool.InputSchema)))
+	}
+}
+
+// a success result's text is the same JSON as its structured content.
+func checkTextMatchesStructured(t *testing.T, name string, result *mcp.CallToolResult) {
+	t.Helper()
+	if len(result.Content) != 1 {
+		t.Fatalf("'%s' content = %+v", name, result.Content)
+	}
+	text, ok := result.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("'%s' content is %T, want text", name, result.Content[0])
+	}
+	if !reflect.DeepEqual(decodeWireJSON(t, []byte(text.Text)), decodeWireJSON(t, marshalWireJSON(t, result.StructuredContent))) {
+		t.Fatalf("'%s' text differs from its structured content:\n%s", name, text.Text)
 	}
 }
 

@@ -22,9 +22,9 @@ Mercurius runs as an MCP server that the design agent can call. The design agent
 2. Returns structured output — readiness verdict, blocking concerns/questions, advisory notes — rather than free-form prose.
 3. Logs the round to a self-contained per-round directory so the audit trail accumulates without effort.
 
-The design agent then walks the blocking findings one at a time, compressing each finding and its proposed solution to the plainest, fewest-words version, presenting it, and then waiting for the human's decision before acting — the fix lands only after the human responds. Advisory notes are presented separately as non-blocking polish. The loop continues until the verdict is `ready_to_build` or the human calls it.
+What happens next belongs to the calling agent and its operator: how to present findings, who can act on them, when to pause, and whether to run another round. Mercurius records the commentary and decisions it is given.
 
-Rounds are single-shot and self-contained: artifacts and findings are scoped to one round; nothing carries forward between rounds in the same session. The common workflow is `open session → review → fix → review → … → close`: multiple rounds in one session, editing the artifacts (and, if needed, the YAML's calibration or guards) between them. The config is re-read at the start of each round, so edits take effect on the next round with no reopen.
+Rounds are single-shot and self-contained: artifacts and findings are scoped to one round; nothing carries forward between rounds in the same session. A session can hold as many rounds as the work needs. The config is re-read at the start of each round, so edits to calibration or guards between rounds take effect with no reopen.
 
 Mercurius is reviewer-agnostic by design. Codex, Claude, and pi are implemented today; the interface is built so other implementing agents can be swapped in without touching the orchestration layer.
 
@@ -34,7 +34,7 @@ Mercurius has a working local MCP server, Codex, Claude, pi, and dummy reviewers
 
 - [`docs/current/`](docs/current/README.md) — documentation for the current implementation
 - [`docs/current/user-guide.md`](docs/current/user-guide.md) — real-world usage guide
-- [`docs/current/agent-guide.md`](docs/current/agent-guide.md) — portable, agent-facing playbook for driving a review well
+- [`docs/current/agent-guide.md`](docs/current/agent-guide.md) — short technical reference for an agent calling the tools
 - [`docs/future/`](docs/future/) — future changes and deferred designs
 - `mercurius bootstrap` — write a starter `mercurius.yaml` into the current directory
 
@@ -65,7 +65,7 @@ Logs go to stderr because stdout is reserved for MCP transport messages.
 
 ## Configuration
 
-The reviewer is set once per installation, in the user-level config `~/.config/mercurius/config.yaml` (`mercurius bootstrap --user` writes a starter):
+By default every project runs on the installation's reviewer, set once in the user-level config `~/.config/mercurius/config.yaml` (`mercurius bootstrap --user` writes a starter):
 
 ```yaml
 reviewer:
@@ -74,7 +74,7 @@ reviewer:
   model: gpt-6.1-sol
 ```
 
-Each project's `mercurius.yaml` holds the calibration for that project and names no reviewer (`mercurius bootstrap` writes a starter):
+Each project's `mercurius.yaml` holds the calibration for that project and ordinarily names no reviewer (`mercurius bootstrap` writes a starter):
 
 ```yaml
 max_findings: 6
@@ -121,7 +121,7 @@ Manual smoke path: connect an MCP client, call `open_session` (no artifacts at t
 mercurius monitor --config /absolute/path/to/mercurius.yaml --session <session_id> --wait
 ```
 
-When the round completes, call `collect_round`, walk `triage.findings` one at a time with `triage.advisory_notes` separate, record commentary/decisions with `record_round_notes`, then either start another round in the same session, open a new session, or call `close_session`.
+When the round completes, `collect_round` returns the review, `record_round_notes` records any commentary and decisions, and `close_session` writes the session synopsis.
 
 ## License
 

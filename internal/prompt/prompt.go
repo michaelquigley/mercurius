@@ -98,7 +98,7 @@ func Build(req Request) (string, json.RawMessage) {
 	b.WriteString("Verdict (the headline judgment for the whole review):\n")
 	b.WriteString("- `ready_to_build`: an implementer could pick up this work order and produce code that satisfies the design under the stated constraints without further clarification. `concerns` plus `questions` must be empty.\n")
 	b.WriteString("- `needs_changes`: at least one readiness-blocking concern exists; the artifacts must be revised before implementation.\n")
-	b.WriteString("- `needs_discussion`: the artifacts are close, but at least one readiness-blocking question is open that the human and design agent should adjudicate before proceeding.\n\n")
+	b.WriteString("- `needs_discussion`: the artifacts are close, but at least one readiness-blocking question is open that should be adjudicated before proceeding.\n\n")
 	b.WriteString("Severity (per concern):\n")
 	b.WriteString("- `blocker`: implementation cannot proceed without resolving this.\n")
 	b.WriteString("- `major`: implementation could proceed but would produce something materially different from intent.\n")

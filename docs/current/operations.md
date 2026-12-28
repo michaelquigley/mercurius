@@ -8,13 +8,14 @@
 mercurius monitor --config /abs/path/to/mercurius.yaml --session s_... --wait
 ```
 
-`--wait` polls the session's latest round's `_state.json` once per second and exits when the round completes or fails, or when the monitor finds it lost. A successfully completed round prints something like:
+`--wait` prints the session view and, when the latest round is running, polls its `_state.json` once per second until it completes or fails, or the monitor finds it lost. It then prints the outcome. A round it saw complete prints something like:
 
 ```text
-round 1 completed
+session 's_...' round 1 completed
 log: '/abs/path/to/reviews/s_.../round-01/_round.md'
-next: ask the design agent to call collect_round for session 's_...' round 1
 ```
+
+A failed or lost round prints the same first line with `failed` or `lost`, followed by the stored error or a note that the runner is gone. If the latest round has already completed, failed, or been lost when the monitor starts, there is nothing to wait for: the session view is the whole output, with no outcome line.
 
 Without `--wait`, monitor prints the session and every round in it, with each round's state and reviewer, and exits:
 
@@ -36,7 +37,7 @@ The monitor only reads. It reads `session.json` and the round states directly, n
 
 ## Long Reviews and MCP Timeouts
 
-Real reviewer runs can outlive an MCP client's tool timeout. Use `start_review_round` and the returned monitor command rather than expecting a synchronous response. If `collect_round` returns the `conflict` code with details indicating the round is still running, the design agent should pause, tell the user to keep monitoring, and collect later.
+Real reviewer runs can outlive an MCP client's tool timeout. Use `start_review_round` and the returned monitor command rather than expecting a synchronous response. While the round is running, `collect_round` answers `conflict` with `session_id`, `round_number`, `status_path`, and `monitor_command` in its details.
 
 Every round is bounded by `reviewer.timeout` (default `20m`; see [Configuration](configuration.md)). A round whose reviewer is still running at the deadline has the reviewer's whole process group killed, its own children included, and is recorded as failed with `details.reason: timeout`, unless the reviewer had already produced a valid review, in which case the round completes with it.
 
@@ -64,7 +65,7 @@ The kernel takes the reviewer down with it, and the next server call records the
 
 ## A `conflict` on Launch
 
-One round runs at a time per log destination. A `start_review_round` while another round is running, in this session or any other, answers `conflict`. The details name the running round (`running_session_id`, `running_round_number`), when it started (`started_at`), how long it has been running (`running_for`), its runner's pid (`runner_pid`), whether it was started by the server now answering (`started_by_this_server`), and the monitor command for that session. A round started by another server usually means an earlier server died and its round carried on, or another harness is reviewing in this project. The round is not lost: wait for it to finish, then `collect_round` on that session. Opening a new session does not get around the guard, and is not meant to.
+One round runs at a time per log destination. A `start_review_round` while another round is running, in this session or any other, answers `conflict`. When the lock's note can be read, the details name the running round (`running_session_id`, `running_round_number`), when it started (`started_at`), how long it has been running (`running_for`), its runner's pid (`runner_pid`, once the runner has recorded it), whether it was started by the server now answering (`started_by_this_server`), and the monitor command for that session; otherwise they are empty. A round started by another server usually means an earlier server died and its round carried on, or another harness is reviewing in this project. The round is not lost: wait for it to finish, then `collect_round` on that session. Opening a new session does not get around the guard, and is not meant to.
 
 A server or monitor checking for a dead round holds the lock for a moment. `start_review_round` retries a held lock briefly before refusing, so this rarely shows; a launch that still loses that race answers `conflict` and succeeds when repeated.
 
@@ -76,6 +77,8 @@ Each session directory holds `session.json` (the session's id, when it opened, a
 
 When `close_session` succeeds, the broker writes `<session>/_synopsis.md`: one durable, human-readable summary of the entire session, rendered from the session directory. It opens with a skimmable summary (round count, failed rounds, reviewers, latest verdict, decision tallies) and continues with a round-by-round detail block that restates each round's state, reviewer, calibration presence, the reviewer's findings, decisions recorded via `record_round_notes`, and any commentary. Failed rounds are listed with their stored error, and rounds that outlived their server are marked. The per-round files remain the record of each round's raw reviewer output and human notes.
 
+The synopsis is written once, at close. A closed session still accepts `record_round_notes`, which updates the round's notes files and `session_status` and leaves the synopsis unchanged.
+
 ## Error Codes
 
 Five stable codes cover the operational surface:
@@ -86,7 +89,7 @@ Five stable codes cover the operational surface:
 - `reviewer_failed`: a round's reviewer subprocess failed, its output failed validation, it timed out (`details.reason: timeout`), or its runner was lost (`details.reason: runner_lost`). Retryable; the retry is the next round.
 - `internal_error`: a broker bug, a file Mercurius could not write, or a session or round file that exists and cannot be parsed (the error names the file).
 
-The `details` map on each error response carries context (session id, round number, state path, raw output path, etc.). The agent reads `code` for branching and `message` for human-readable guidance.
+The `details` map on each error response carries context (session id, round number, state path, raw output path, etc.). It is in `structuredContent`; the error's text carries only the code, message, and cause. The agent reads `code` for branching and `message` for the human-readable reason. An `internal_error` from `record_round_notes` can leave the commentary and decisions already replaced; see [`record_round_notes`](mcp-tools.md#record_round_notes).
 
 Refusals (a `conflict`, a `user_error`) go back to the caller and are not stored anywhere. A round's failure is stored with the round, in its `_state.json`, and `collect_round` returns it for as long as the round directory exists. The stored error is small: `details.cause` is capped at 8 KiB, and the reviewer's raw output is in `_raw.txt`, pointed at by `details.raw_path`.
 

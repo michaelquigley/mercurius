@@ -10,9 +10,10 @@
 
 # example mercurius.yaml. copy this into a project directory as
 # `mercurius.yaml` and edit the fields below. it holds what describes the
-# project and the review arc; the reviewer lives in the user-level config. fields omitted here fall back to
-# sane defaults (log_destination: .mercurius, max_findings: 6). the project
-# name is derived from the directory holding the config file.
+# project and the review arc; the default reviewer lives in the user-level
+# config. fields omitted here fall back to sane defaults (log_destination:
+# .mercurius, max_findings: 6). the project name is derived from the directory
+# holding the config file.
 
 max_findings: 6
 
@@ -28,12 +29,9 @@ review_context: |
 # settled_decisions are guards: decisions already made that the reviewer should
 # not re-raise. each entry is {id, do_not_flag}. do_not_flag is the instruction
 # the reviewer acts on; id is your handle for finding, editing, or removing the
-# guard and is never shown to the reviewer. earn a guard by actually
-# re-litigating a finding and deciding it is out of scope - do not add them
-# speculatively. the field's worst failure mode is bloat: a ledger that grows
-# faster than the artifacts slows every cold read without buying anything.
-# mercurius re-reads this file at the start of every round, so adding or removing
-# a guard takes effect on the next round with no session reopen.
+# guard and is never shown to the reviewer. mercurius re-reads this file at the
+# start of every round, so adding or removing a guard takes effect on the next
+# round with no session reopen.
 settled_decisions:
   - id: observability-out-of-scope
     do_not_flag: >
@@ -47,8 +45,8 @@ review_focus: |
   pay particular attention to invariants specific to this project that the
   universal what-to-flag criteria do not already cover.
 
-# the reviewer is not set here. which reviewer runs is a fact about the
-# installation - which harnesses are installed, which model you want - so it is
-# set once, in the user-level config (~/.config/mercurius/config.yaml on linux).
-# `mercurius bootstrap --user` writes a starter there. a 'reviewer' block in this
-# file is an error.
+# by default the reviewer is the installation's. which reviewer runs is
+# ordinarily a fact about the installation - which harnesses are installed, which
+# model you want - so it is set once, in the user-level config
+# (~/.config/mercurius/config.yaml on linux). `mercurius bootstrap --user` writes
+# a starter there. a 'reviewer' block in this file is an error.

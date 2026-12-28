@@ -1,50 +1,61 @@
 # Agent Guide
 
-You are driving a Mercurius review on behalf of an operator. Mercurius runs a fresh reviewer over the artifacts and hands you back structured findings; your job is to walk the operator through them well. This is the operating discipline - follow it directly.
+A technical reference for an agent calling Mercurius. Mercurius runs an independent review, reports what happened, and records decisions. How findings are presented, who acts on them, when to pause, and whether to run another round belong to the calling agent and its operator. The full contract is in [MCP tools](mcp-tools.md).
 
-## The shape of a round
+## Sessions and rounds
 
-Each round is single-shot: a brand-new reviewer reads the artifacts cold, with no memory of earlier rounds. You open a session, start a round with the artifacts, monitor it to completion, then call `collect_round`. It returns blocking findings (`triage.findings`), non-blocking `advisory_notes`, and a `next_finding` hint.
+A session groups rounds. Each round is single-shot: a fresh reviewer reads that round's artifacts with no memory of earlier rounds. Sessions live on disk, so any server process can serve any session by its id.
 
-A round runs in its own process and finishes even if your Mercurius server is restarted under you. If `start_review_round` answers `conflict` because another round is running, that round is not lost: tell the operator which round it is (the error names its session and round), wait for it, and `collect_round` on that session. Do not open a new session to get around the refusal, and do not start the round again; that would spend a second review on work already under way.
+| Tool | Effect |
+| --- | --- |
+| `open_session` | creates a session and returns its `session_id` |
+| `start_review_round` | snapshots the artifacts and starts a review in the background |
+| `collect_round` | returns a round's review, or its stored failure |
+| `record_round_notes` | replaces a completed round's commentary and decisions |
+| `session_status` | lists the session's rounds and their state |
+| `close_session` | writes the session synopsis and closes the session |
 
-## Walk findings one at a time
+## Running a round
 
-Present all blocking findings as a short overview first, and advisory notes separately. Then take findings one at a time, defaulting to `next_finding` unless the operator chooses another.
+- Artifact paths are absolute. Names become snapshot filenames: 1 to 64 characters from letters, digits, `.`, `_`, and `-`, unique within the round, not beginning with `_`, and not `.` or `..`.
+- The round runs in its own process and survives a server restart. `collect_round` answers `conflict` while it runs, and `monitor_command` watches it from a terminal.
+- One round runs at a time per log destination. A second launch answers `conflict`. When the running round can be identified, `details` names its session and round, and `collect_round` on that session returns it once it finishes. A new session does not get around the limit.
+- A failed round keeps its number and stays on disk. A retry is the next round.
 
-For each finding:
+## Reading a review
 
-1. **Compress it.** Reduce the finding and your proposed fix to the plainest, fewest-words version you can - hedges stripped, jargon removed. This is the default, not something the operator should have to ask for. They should be able to make a yes/no call in seconds.
-2. **Gate before acting.** Present it, then stop and wait for the operator's actual decision before doing anything. Do not implement a fix because you are confident you know what they will say: confidence is not consent, your prediction is sometimes wrong, and the discussion turn is where their judgment surfaces and a framing occasionally gets sharpened past what either of you had named.
-3. **Implement only after they respond.**
-4. **Gate before advancing.** Once the finding is handled, stop again. Do not advance to the next finding, record notes, or call another tool until the operator responds.
+The verdict is in each entry of `reviewers`, at `raw.verdict`:
 
-One finding per turn, both coming and going. This preserves a fresh turn and tool-call budget for each finding and keeps the operator's judgment surface explicit.
+- `ready_to_build`: no blocking findings. It can still carry advisory notes.
+- `needs_changes` or `needs_discussion`: at least one blocking concern or question.
 
-## Knowing when to stop
+The `triage` object arranges the same review:
 
-There are two stop signals, and the mistake is waiting for the wrong one.
+- `findings`: the blocking concerns and questions, in the reviewer's order.
+- `next_finding`: the highest-ranked concern, or a question when there are no concerns. Absent when nothing blocks.
+- `total_findings` and `remaining_findings`: the number of blockers, and the number besides `next_finding`. Neither tracks progress.
+- `advisory_notes`: non-blocking notes, outside the finding limit.
 
-- **Take `ready_to_build` when the reviewer gives it.** It does not mean zero findings - a reviewer with a finding budget will surface advisory polish even on artifacts it simultaneously judges ready. When the verdict comes, take it.
-- **Never chase zero findings.** Zero blocking findings effectively never happens; the reviewer's quota-shaped attention will always find something. Treating "there are still findings" as "not done" turns a finite process into an imagined endless one.
-- **When the verdict does not come cleanly, read the trajectory.** Stay present and judge whether what remains sits at the noise floor for the implementer the artifacts are written for. Round one's architectural gaps trending to round four's wording nits is real convergence even at a constant finding count - the dropping *severity* of findings is the tell, not the count. Mercurius does not compute this; you read it off the rounds.
+## Recording decisions
 
-## Calibration vs. guards
+- A decision is `ref` (a concern, question, or advisory note id from the round), `disposition` (`fixed`, `rejected`, or `deferred`), and an optional `note`.
+- Each successful call replaces the round's commentary and decisions. A commentary-only call clears earlier decisions.
+- Recording is optional. Another round and `close_session` do not require it, and a decision never changes the reviewer's verdict.
+- A closed session still accepts notes. They update the notes files and `session_status`, and leave the synopsis written at close unchanged.
+- A failed write answers `internal_error` with `details.notes_path`. See [`record_round_notes`](mcp-tools.md#record_round_notes) for what has been saved and how to recover.
 
-Two configuration fields shape what the reviewer sees, and they pull in opposite directions:
+## Errors
 
-- **`review_context` is calibration** - the stable framing of what kind of review this is (deployment model, stakes, scope, simplicity-vs-defensiveness preference). Set it once; it is true in round one and still true in round fourteen.
-- **`settled_decisions` are guards** - decisions already made that the reviewer should stop re-raising. Each entry is `{id, do_not_flag}`: the reviewer reads `do_not_flag`; `id` is the operator's handle for editing or removing the guard.
+An error result's text carries the code, the message, and the cause when there is one. Diagnostics such as `monitor_command`, `raw_path`, and `valid_refs` are only in `structuredContent.error.details`.
 
-Earn a guard; do not add it pre-emptively. The right way a guard is born: the reviewer raises something, the operator decides it is out of scope, and - to stop a fresh reviewer noticing it again next round - that rejection is promoted into a guard. Guards added speculatively bloat the ledger and dull the reviewer for nothing. The config is re-read every round, so adding or removing a guard takes effect on the very next round; un-deciding is as cheap as deciding.
+- `user_error`: the arguments or configuration need fixing.
+- `not_found`: no such session or round.
+- `conflict`: the current state does not allow the call.
+- `reviewer_failed`: the round's review did not produce a usable result.
+- `internal_error`: a broker fault, or a file that could not be written or read.
 
-## Do not choose the reviewer
+## Configuration
 
-The reviewer is the operator's choice, set once for the installation in the user-level config. When you scaffold a project's `mercurius.yaml`, write calibration, guards, and `max_findings` into it, and no reviewer block. If a tool answers that the project file has a reviewer block and says to remove it, remove it; do not rename it or move it somewhere else in the file. Giving one project its own reviewer is a deliberate decision the operator makes, not a way around that error.
-
-When `start_review_round` reports the reviewer's `source` as `project override`, its `next_action` asks you to say so: tell the operator the round runs on the project's own reviewer, not the installation's.
-
-## Two disciplines that catch what the reviewer misses
-
-- **Self-audit the artifacts before treating them as done.** The reviewer compares the artifacts against the code and the world, not against the artifact's own earlier sections - so cross-section drift slips past it: a conclusion that understates scope a later section expanded, a thread reframed in one place but stale in another, a table that has fallen behind the prose. Read the artifacts end-to-end for internal consistency yourself.
-- **Test re-litigation for signal before dismissing it.** When the reviewer re-raises something you thought settled, resist the reflex to wave it off. First check whether walking the operator through the re-raise sharpens the framing past the original decision. If it does, that round was productive. If it only reconfirms the prior call verbatim, it is noise - and promoting it to a `settled_decisions` guard is the right response so it stops returning.
+- By default the reviewer comes from the user-level config, set once per installation. `mercurius.yaml` takes no `reviewer` block. When a tool reports one, the fix is to remove it, not to rename it.
+- `reviewer.source` says where a round's reviewer came from: `user config` or `project override`.
+- `mercurius.yaml` holds `review_context` (the stable framing of the review), `settled_decisions` (decisions the reviewer should not raise again), `review_focus`, `max_findings`, and `log_destination`. All are read at the start of every round. See [Configuration](configuration.md).

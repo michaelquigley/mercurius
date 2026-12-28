@@ -47,7 +47,6 @@ type CollectedRoundOutput struct {
 	Manifest    []ManifestEntryOutput
 	Reviewers   []ReviewerOutput
 	Triage      RoundTriageOutput
-	NextAction  string
 }
 
 type RoundTriageOutput struct {
@@ -56,7 +55,6 @@ type RoundTriageOutput struct {
 	Findings          []TriageFindingOutput
 	AdvisoryNotes     []TriageAdvisoryOutput
 	NextFinding       *TriageFindingOutput
-	Guidance          string
 }
 
 type TriageFindingOutput struct {
@@ -89,7 +87,6 @@ type StartReviewRoundOutput struct {
 	StartedAt      time.Time
 	StatusPath     string
 	MonitorCommand string
-	NextAction     string
 }
 
 type CollectRoundInput struct {
@@ -129,7 +126,6 @@ type RecordRoundNotesOutput struct {
 	LogPath            string
 	CommentaryRecorded bool
 	DecisionsRecorded  int
-	NextAction         string
 }
 
 type CloseSessionInput struct {
@@ -242,7 +238,7 @@ func New(options Options) (*mcp.Server, *broker.Broker, error) {
 func RegisterTools(server *mcp.Server, b *broker.Broker) error {
 	if err := register(server, tool[OpenSessionInput, OpenSessionOutput]{
 		name:        "open_session",
-		description: "open a new Mercurius review session, a lightweight container for rounds. sessions live on disk, so any later server process can serve this session by its id. if mercurius.yaml is missing or unreadable this errors with code 'user_error' naming the path; write or fix the file and call again. the reviewer is not set in mercurius.yaml: it comes from the operator's user-level config, and a 'reviewer' block in mercurius.yaml is a 'user_error' telling you to remove it; remove it, do not rename it. the max_findings, review_context_present, review_focus_present, and reviewer fields describe the configuration at this moment, as information; they are not frozen on the session. calibration, the reviewer, and max_findings are re-read at the start of every round. artifacts are not registered at session open; pass them to each start_review_round call.",
+		description: "open a new Mercurius review session, a lightweight container for rounds. sessions live on disk, so any later server process can serve this session by its id. if mercurius.yaml is missing or unreadable this errors with code 'user_error' naming the path; write or fix the file and call again. by default the reviewer comes from the operator's user-level config. a 'reviewer' block in mercurius.yaml is a 'user_error'; the fix is to remove the block, not to rename it. the max_findings, review_context_present, review_focus_present, and reviewer fields describe the configuration at this moment, as information; they are not frozen on the session. calibration, the reviewer, and max_findings are re-read at the start of every round. artifacts are not registered at session open; pass them to each start_review_round call.",
 		input:       objectSchema(nil),
 		run: func(ctx context.Context, _ OpenSessionInput) (OpenSessionOutput, error) {
 			response, err := b.OpenSession(ctx, broker.OpenSessionRequest{})
@@ -264,7 +260,7 @@ func RegisterTools(server *mcp.Server, b *broker.Broker) error {
 
 	if err := register(server, tool[StartRoundInput, StartReviewRoundOutput]{
 		name:        "start_review_round",
-		description: "start one review round in the background and return immediately. artifacts are required and are scoped to this round only; nothing carries over between rounds in the same session. review_context, review_focus, settled_decisions, and max_findings are resolved from mercurius.yaml, and the reviewer from the operator's user-level config, at the start of this round and recorded on it. if either file is missing, mid-edit, or broken, or no reviewer is configured, this errors with code 'user_error' naming the file and nothing is started; fix it and start the round again. the response's reviewer.source says where the reviewer came from ('user config' or 'project override'); on a project override, tell the user the round runs on the project's own reviewer. one round runs at a time per project: if another round is running, in this session or any other, this errors with code 'conflict' naming that round; do not open a new session to get around it, tell the user and collect that round when it finishes. a failed round keeps its number, so a retry is the next round. use the returned monitor_command to tell the user how to watch progress; the round may outlive the MCP client timeout.",
+		description: "start one review round in the background and return immediately. artifacts are required, take absolute paths, and are scoped to this round only; nothing carries over between rounds in the same session. review_context, review_focus, settled_decisions, max_findings, and the reviewer are resolved from configuration at the start of this round and recorded on it; reviewer.source says where the reviewer came from ('user config' or 'project override'). if mercurius.yaml is missing, a config file is mid-edit or broken, or no reviewer is configured, this errors with code 'user_error' and nothing is started; fix the configuration and call again. a missing user-level config is not an error when a reviewer is otherwise configured. one round runs at a time per log destination: while another round is running, in this session or any other, this errors with code 'conflict'. when the running round can be identified, the error details name its session and round and give its monitor_command; opening a new session does not get around the limit. a failed round keeps its number, so a retry is the next round. the returned monitor_command is a CLI command that watches the round; the round runs in its own process and may outlive the MCP client timeout.",
 		input:       startRoundInputSchema(),
 		run: func(ctx context.Context, input StartRoundInput) (StartReviewRoundOutput, error) {
 			response, err := b.StartReviewRound(ctx, broker.StartRoundRequest{
@@ -282,7 +278,6 @@ func RegisterTools(server *mcp.Server, b *broker.Broker) error {
 				StartedAt:      response.StartedAt,
 				StatusPath:     response.StatusPath,
 				MonitorCommand: response.MonitorCommand,
-				NextAction:     response.NextAction,
 			}, nil
 		},
 	}); err != nil {
@@ -291,7 +286,7 @@ func RegisterTools(server *mcp.Server, b *broker.Broker) error {
 
 	if err := register(server, tool[CollectRoundInput, CollectedRoundOutput]{
 		name:        "collect_round",
-		description: "return a completed review round result with triage guidance. if the round is still running, this errors with code 'conflict'; tell the user to keep monitoring instead of retrying immediately. if the round failed, this returns the stored failure as a tool error, for as long as the round directory exists; the reviewer's raw output, when there was any, is at details.raw_path. when findings are present, walk them one at a time, explaining each finding and its proposed solution clearly and briefly.",
+		description: "return a completed review round: the artifact manifest, log path, reviewer output and usage, and a triage view of that output. omit round_number for the session's latest round. triage.findings holds the readiness-blocking concerns and questions in the reviewer's order, and triage.advisory_notes the non-blocking notes. triage.next_finding is the highest-ranked concern, or a question when there are no concerns, and is absent when nothing blocks; triage.remaining_findings counts the other blockers. triage is computed from the stored review, so recorded decisions do not change it or the reviewer's verdict. a running round errors with code 'conflict', and details.monitor_command watches it. a failed round returns its stored failure as a tool error, for as long as the round directory exists; the reviewer's raw output, when there was any, is at details.raw_path.",
 		input:       collectRoundInputSchema(),
 		run: func(ctx context.Context, input CollectRoundInput) (CollectedRoundOutput, error) {
 			response, err := b.CollectRound(ctx, broker.CollectRoundRequest{
@@ -301,14 +296,12 @@ func RegisterTools(server *mcp.Server, b *broker.Broker) error {
 			if err != nil {
 				return CollectedRoundOutput{}, err
 			}
-			triage := triageOutput(response.Reviewers)
 			return CollectedRoundOutput{
 				RoundNumber: response.RoundNumber,
 				LogPath:     response.LogPath,
 				Manifest:    manifestOutput(response.Manifest),
 				Reviewers:   reviewerOutput(response.Reviewers),
-				Triage:      triage,
-				NextAction:  collectedRoundNextAction(triage),
+				Triage:      triageOutput(response.Reviewers),
 			}, nil
 		},
 	}); err != nil {
@@ -317,7 +310,7 @@ func RegisterTools(server *mcp.Server, b *broker.Broker) error {
 
 	if err := register(server, tool[RecordRoundNotesInput, RecordRoundNotesOutput]{
 		name:        "record_round_notes",
-		description: "record commentary and human decisions for a completed round; a failed or running round answers 'conflict'. each decision is {ref, disposition, note}; disposition must be one of 'fixed', 'rejected', or 'deferred'. include the full decisions array on the FIRST call rather than recording commentary first and decisions on a later call. notes land in _notes.json and its human twin _notes.md inside the round directory; there is no separate close_round step. after this returns, pause and ask the user whether to start another round, open a new session, or stop; do not immediately call another Mercurius tool unless the user explicitly asks you to continue.",
+		description: "record commentary and decisions for a completed round; a failed or running round answers 'conflict'. each successful call replaces the round's commentary and decisions, so whatever is not resubmitted is cleared: a commentary-only call drops earlier decisions. supply commentary, at least one decision, or both. each decision is {ref, disposition, note}; ref is a concern, question, or advisory note id from the round, and disposition is one of 'fixed', 'rejected', or 'deferred'. an unknown ref answers 'user_error' with the accepted ids in details.valid_refs. they are written to _notes.json, which session_status and the close_session synopsis read, and then to its human twin _notes.md. a failed write answers 'internal_error' with the file in details.notes_path; when that file is _notes.md the replacement already counts, and resubmitting the complete commentary and decisions after fixing the write problem refreshes both files. notes recorded after close_session update those files and session_status, and leave the written synopsis unchanged. recording notes is optional: neither another round nor close_session requires it.",
 		input:       recordRoundNotesInputSchema(),
 		run: func(ctx context.Context, input RecordRoundNotesInput) (RecordRoundNotesOutput, error) {
 			response, err := b.RecordRoundNotes(ctx, broker.RecordRoundNotesRequest{
@@ -334,7 +327,6 @@ func RegisterTools(server *mcp.Server, b *broker.Broker) error {
 				LogPath:            response.LogPath,
 				CommentaryRecorded: response.CommentaryRecorded,
 				DecisionsRecorded:  response.DecisionsRecorded,
-				NextAction:         "pause and ask the user whether to start another review round, open a new session, or stop",
 			}, nil
 		},
 	}); err != nil {
@@ -343,7 +335,7 @@ func RegisterTools(server *mcp.Server, b *broker.Broker) error {
 
 	if err := register(server, tool[CloseSessionInput, CloseSessionOutput]{
 		name:        "close_session",
-		description: "close a Mercurius review session. sessions are light groupings of rounds; closure marks the arc done and writes a human-readable _synopsis.md at the session root, rendered from disk, that summarizes every round - failed ones included - with its reviewer, findings, and any recorded decisions. the synopsis_path field on the response points at that file.",
+		description: "close a Mercurius review session. closure marks the session done, so it accepts no more rounds, and writes a human-readable _synopsis.md at the session root, rendered from disk, that summarizes every round - failed ones included - with its reviewer, findings, and any recorded decisions. the synopsis_path field on the response points at that file. a session with a running round, or one already closed, answers 'conflict'.",
 		input:       sessionIDInputSchema(),
 		run: func(ctx context.Context, input CloseSessionInput) (CloseSessionOutput, error) {
 			response, err := b.CloseSession(ctx, broker.CloseSessionRequest{
@@ -426,9 +418,7 @@ func reviewerOutput(results []broker.ReviewerResult) []ReviewerOutput {
 }
 
 func triageOutput(results []broker.ReviewerResult) RoundTriageOutput {
-	triage := RoundTriageOutput{
-		Guidance: noFindingsTriageGuidance(),
-	}
+	var triage RoundTriageOutput
 	for _, result := range results {
 		output, err := schema.BindReviewOutput(result.Raw)
 		if err != nil {
@@ -473,7 +463,6 @@ func triageOutput(results []broker.ReviewerResult) RoundTriageOutput {
 		next := selectNextFinding(triage.Findings)
 		triage.NextFinding = &next
 		triage.RemainingFindings = triage.TotalFindings - 1
-		triage.Guidance = oneFindingTriageGuidance()
 	}
 	return triage
 }
@@ -535,21 +524,6 @@ func severityRank(severity *string) int {
 	default:
 		return 99
 	}
-}
-
-func oneFindingTriageGuidance() string {
-	return "First present all entries in triage.findings as a concise overview so the user sees the full review landscape. Present triage.advisory_notes separately as non-blocking polish when present. Then walk findings one at a time, defaulting to triage.next_finding unless the user chooses another ref. For each finding, compress it and its proposed solution to the plainest, fewest-words version you can - hedges stripped, jargon removed - so the user can make a fast call; this radical compression is the default, not a fallback. Present that, then stop and wait for the user's decision before acting - do not implement the fix until the user has actually responded, because confidence that you can predict their decision is not consent. Implement only after they respond. Then stop and wait again - do not advance to the next finding, record notes, or call another Mercurius tool until the user explicitly responds. One finding per turn, coming and going: this preserves a fresh turn and tool-call budget for each finding."
-}
-
-func noFindingsTriageGuidance() string {
-	return "No concerns or questions were returned. Summarize that there are no blocking findings, present triage.advisory_notes separately if present, then ask whether to record notes, start another review round, or close the session."
-}
-
-func collectedRoundNextAction(triage RoundTriageOutput) string {
-	if triage.NextFinding != nil {
-		return "pause; present all triage.findings as a concise overview with triage.advisory_notes separate if present; then walk findings one at a time starting with triage.next_finding; for each, compress the finding and its proposed solution to the plainest, fewest-words version, present it, then stop and wait for the user's decision before acting - confidence that you can predict their decision is not consent; implement only after they respond, then stop and wait again before advancing to the next finding"
-	}
-	return "pause and tell the user this round returned no blocking findings, with triage.advisory_notes separate if present; ask whether to record notes, start another review round, or close the session"
 }
 
 func sessionStatusOutput(status broker.SessionStatusResponse) SessionStatusOutput {

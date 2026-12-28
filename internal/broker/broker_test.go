@@ -369,8 +369,7 @@ func TestBrokenUserConfigNamesTheUserFile(t *testing.T) {
 }
 
 // a project override is said everywhere the reviewer is named: open_session,
-// the launch response and its next_action, _run.json, session_status, and the
-// synopsis. when the block comes out, the next round is back on the
+// the launch response, _run.json, session_status, and the synopsis. when the block comes out, the next round is back on the
 // installation's reviewer.
 func TestProjectOverrideIsReportedEverywhere(t *testing.T) {
 	ctx := context.Background()
@@ -387,15 +386,23 @@ func TestProjectOverrideIsReportedEverywhere(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	if started.Reviewer.Source != config.SourceProjectOverride || !strings.Contains(started.NextAction, "tell the user") || !strings.Contains(started.NextAction, "reviewer_override") {
-		t.Fatalf("start must report the override and tell the agent to say so: %+v", started)
+	if started.Reviewer.Source != config.SourceProjectOverride {
+		t.Fatalf("start must report the override: %+v", started)
 	}
 	h.waitDone(filepath.Dir(started.StatusPath))
 
 	h.writeConfig(baseConfig)
-	round2, err := h.startAndCollect(open.SessionID, artifact)
+	restarted, err := h.broker().StartReviewRound(ctx, StartRoundRequest{SessionID: open.SessionID, Artifacts: artifact})
 	if err != nil {
-		t.Fatalf("round 2: %v", err)
+		t.Fatalf("start round 2: %v", err)
+	}
+	if restarted.Reviewer.Source != config.SourceUserConfig {
+		t.Fatalf("start must report the installation's reviewer: %+v", restarted)
+	}
+	h.waitDone(filepath.Dir(restarted.StatusPath))
+	round2, err := h.broker().CollectRound(ctx, CollectRoundRequest{SessionID: open.SessionID, RoundNumber: restarted.RoundNumber})
+	if err != nil {
+		t.Fatalf("collect round 2: %v", err)
 	}
 	if round2.RoundNumber != 2 {
 		t.Fatalf("round 2 = %+v", round2)
@@ -711,13 +718,12 @@ func TestLaunchRefusedWhileRoundRuns(t *testing.T) {
 	if be.Details["started_by_this_server"] != true {
 		t.Fatalf("a round started by this process must say so: %+v", be.Details)
 	}
-	for _, key := range []string{"started_at", "running_for", "monitor_command", "next_action"} {
+	for _, key := range []string{"started_at", "running_for", "monitor_command"} {
 		if _, ok := be.Details[key]; !ok {
 			t.Fatalf("conflict details missing %q: %+v", key, be.Details)
 		}
 	}
-	if !strings.Contains(be.Details["monitor_command"].(string), sessionA.SessionID) ||
-		!strings.Contains(be.Details["next_action"].(string), "collect_round") {
+	if !strings.Contains(be.Details["monitor_command"].(string), sessionA.SessionID) {
 		t.Fatalf("conflict must point at the running session: %+v", be.Details)
 	}
 	assertNoRounds(t, sessionB.SessionDir)
@@ -1178,6 +1184,89 @@ func TestRecordRoundNotesValidationAndReplacement(t *testing.T) {
 	}
 	if notes, err := store.ReadNotes(roundDir); err != nil || notes.Commentary != "second" || len(notes.Decisions) != 0 {
 		t.Fatalf("_notes.json after replace = %+v err=%v", notes, err)
+	}
+
+	// a directory where _notes.md belongs fails the second write. the
+	// replacement already counts, since _notes.json is what gets read.
+	logPath := filepath.Join(roundDir, store.RoundLogFileName)
+	originalLog := readFile(t, logPath)
+	removeFile(t, notesPath)
+	if err := os.Mkdir(notesPath, 0o700); err != nil {
+		t.Fatalf("block the notes file: %v", err)
+	}
+	final := RecordRoundNotesRequest{
+		SessionID:   open.SessionID,
+		RoundNumber: 1,
+		Commentary:  "final",
+		Decisions:   []Decision{{Ref: "C-1", Disposition: "rejected", Note: "out of scope"}},
+	}
+	_, err = h.broker().RecordRoundNotes(ctx, final)
+	assertBrokerCode(t, err, CodeInternalError)
+	var be *Error
+	errors.As(err, &be)
+	if be.Details["notes_path"] != notesPath {
+		t.Fatalf("notes_path = '%v', want '%s'", be.Details["notes_path"], notesPath)
+	}
+	assertFinalNotes := func() {
+		t.Helper()
+		notes, err := store.ReadNotes(roundDir)
+		if err != nil || notes.Commentary != "final" || len(notes.Decisions) != 1 ||
+			notes.Decisions[0] != (store.Decision{Ref: "C-1", Disposition: "rejected", Note: "out of scope"}) {
+			t.Fatalf("_notes.json = %+v err=%v", notes, err)
+		}
+	}
+	assertFinalNotes()
+
+	removeFile(t, notesPath)
+	if _, err := h.broker().RecordRoundNotes(ctx, final); err != nil {
+		t.Fatalf("retry the complete record: %v", err)
+	}
+	assertFinalNotes()
+	content = readFile(t, notesPath)
+	if !strings.Contains(content, "final") || !strings.Contains(content, "- **rejected** (ref: C-1): out of scope.") || strings.Contains(content, "second") {
+		t.Fatalf("_notes.md after retry:\n%s", content)
+	}
+
+	closed, err := h.broker().CloseSession(ctx, CloseSessionRequest{SessionID: open.SessionID})
+	if err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	synopsis := readFile(t, closed.SynopsisPath)
+	for _, want := range []string{"> final", "- **rejected** (C-1): out of scope.", "needs_changes"} {
+		if !strings.Contains(synopsis, want) {
+			t.Errorf("synopsis missing %q\n%s", want, synopsis)
+		}
+	}
+	for _, stale := range []string{"> first", "> second", "**deferred**"} {
+		if strings.Contains(synopsis, stale) {
+			t.Errorf("synopsis kept replaced text %q\n%s", stale, synopsis)
+		}
+	}
+	if got := readFile(t, logPath); got != originalLog {
+		t.Fatalf("the round log changed:\n%s", got)
+	}
+
+	// notes recorded after closing reach the notes files and status. the
+	// synopsis was rendered at close and stays as it was.
+	if _, err := h.broker().RecordRoundNotes(ctx, RecordRoundNotesRequest{
+		SessionID:   open.SessionID,
+		RoundNumber: 1,
+		Commentary:  "after close",
+	}); err != nil {
+		t.Fatalf("record after close: %v", err)
+	}
+	if notes, err := store.ReadNotes(roundDir); err != nil || notes.Commentary != "after close" || len(notes.Decisions) != 0 {
+		t.Fatalf("_notes.json after close = %+v err=%v", notes, err)
+	}
+	if content := readFile(t, notesPath); !strings.Contains(content, "after close") {
+		t.Fatalf("_notes.md after close:\n%s", content)
+	}
+	status, err := h.broker().SessionStatus(ctx, open.SessionID)
+	if err != nil || status.State != store.SessionClosed || !status.Rounds[0].HasNotes || status.Rounds[0].DecisionCount != 0 {
+		t.Fatalf("status after close = %+v err=%v", status, err)
+	}
+	if got := readFile(t, closed.SynopsisPath); got != synopsis {
+		t.Fatalf("the synopsis changed:\n%s", got)
 	}
 }
 

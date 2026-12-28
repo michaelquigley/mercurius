@@ -45,11 +45,11 @@ func recordRoundNotesInputSchema() *jsonschema.Schema {
 		},
 		"commentary": {
 			Type:        "string",
-			Description: "free-form human commentary for the round.",
+			Description: "free-form markdown commentary for the round. it replaces any earlier commentary, and omitting it clears it.",
 		},
 		"decisions": {
 			Type:        "array",
-			Description: "one entry per reviewer finding triaged this round; include the full array on the first call rather than a later one.",
+			Description: "the round's complete set of decisions. it replaces any earlier set, and omitting it clears them.",
 			Items: objectSchema(map[string]*jsonschema.Schema{
 				"ref": {
 					Type:        "string",
@@ -62,7 +62,7 @@ func recordRoundNotesInputSchema() *jsonschema.Schema {
 				},
 				"note": {
 					Type:        "string",
-					Description: "optional human note explaining the decision.",
+					Description: "optional note explaining the decision.",
 				},
 			}, "ref", "disposition"),
 		},

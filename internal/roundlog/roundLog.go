@@ -27,7 +27,7 @@ type ReviewerOutput struct {
 	UsageNotes string
 }
 
-// Decision records one human decision attached to a round.
+// Decision records one decision attached to a round.
 type Decision struct {
 	Ref         string
 	Disposition string

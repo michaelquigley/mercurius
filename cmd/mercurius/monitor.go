@@ -235,21 +235,18 @@ func printMonitorView(out io.Writer, view monitorView) {
 func printWaitedRound(out io.Writer, sessionID string, round monitorRound) {
 	switch {
 	case round.Lost:
-		fmt.Fprintf(out, "\nround %d lost\n", round.Number)
+		fmt.Fprintf(out, "\nsession '%s' round %d lost\n", sessionID, round.Number)
 		fmt.Fprintln(out, "the round is marked running but its runner is gone")
-		fmt.Fprintf(out, "next: ask the design agent to call collect_round for session '%s' round %d, then decide whether to retry\n", sessionID, round.Number)
 	case round.State == store.RoundCompleted:
-		fmt.Fprintf(out, "\nround %d completed\n", round.Number)
+		fmt.Fprintf(out, "\nsession '%s' round %d completed\n", sessionID, round.Number)
 		if round.LogPath != "" {
 			fmt.Fprintf(out, "log: '%s'\n", round.LogPath)
 		}
-		fmt.Fprintf(out, "next: ask the design agent to call collect_round for session '%s' round %d\n", sessionID, round.Number)
 	default:
-		fmt.Fprintf(out, "\nround %d %s\n", round.Number, round.State)
+		fmt.Fprintf(out, "\nsession '%s' round %d %s\n", sessionID, round.Number, round.State)
 		if round.Error != nil {
 			fmt.Fprintf(out, "error: %s - %s\n", round.Error.Code, round.Error.Message)
 		}
-		fmt.Fprintf(out, "next: ask the design agent to call collect_round for session '%s' round %d, then decide whether to retry\n", sessionID, round.Number)
 	}
 }
 

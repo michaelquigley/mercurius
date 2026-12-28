@@ -10,14 +10,14 @@
 
 # example user-level mercurius config, written by `mercurius bootstrap --user`
 # to ~/.config/mercurius/config.yaml (or $XDG_CONFIG_HOME/mercurius/config.yaml).
-# it holds the reviewer, set once for this installation and used by every
-# project. project files (mercurius.yaml) hold calibration, max_findings, and
-# log_destination; they do not name a reviewer.
+# it holds this installation's default reviewer, set once here. project files
+# (mercurius.yaml) hold calibration, max_findings, and log_destination; a
+# 'reviewer' block in one is an error.
 #
 # mercurius re-reads this file at the start of every round, so an edit here
-# takes effect on the next round in every project.
+# takes effect on the next round of every project that runs on this default.
 
-# reviewer selects the harness that runs each round. impl is one of codex,
+# reviewer selects the harness that runs rounds by default. impl is one of codex,
 # claude, pi, or dummy. binary_path (optional) overrides the binary on PATH;
 # extra_args (optional) are appended after the mercurius-managed flags. timeout
 # (optional, default 20m) bounds one round; a relative binary_path resolves

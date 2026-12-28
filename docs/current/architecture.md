@@ -27,6 +27,8 @@ flowchart LR
 
 The session directory is the only session state Mercurius has. The server holds nothing between tool calls: every tool call resolves the configuration, finds the session directory, reads what it needs, acts, and writes. Any server process can serve any session, so a session survives the server that opened it, and a session opened under one harness can be triaged and closed under another.
 
+Mercurius runs a review, reports what happened, and records decisions. Its tools, results, errors, and CLI output do not tell the caller how to present findings, who may act, when to pause, or whether to run another round. Reviewer output and caller-supplied text pass through unchanged, even where they recommend an action.
+
 The broker owns configuration resolution, prompt assembly, artifact snapshots, and the round's inputs. The round runner owns reviewer dispatch, validation, and the round's outcome. Reviewer implementations only run an underlying reviewer and return raw structured output.
 
 There are three kinds of process, and each lives exactly as long as its job:
@@ -45,7 +47,7 @@ A **round** is the atomic review unit. It owns its artifacts, snapshot, prompt, 
 
 Nothing flows between rounds within a session: no decisions log carry-forward, no prior-decisions prompt block. To iterate, run another round in the same session with updated artifacts, or close the session and open a new one. Both are valid.
 
-Configuration is per round. The reviewer (from the user-level config, or the project's `reviewer_override`), `max_findings`, `review_context`, `review_focus`, and `settled_decisions` are resolved when a round starts and recorded in that round's `_run.json`, with the reviewer's source in `reviewer_source`, so an edit to any of them takes effect on the next round, and every round's record says what it actually ran with.
+Configuration is per round. The reviewer (from the user-level config, or the project's `reviewer_override`), `max_findings`, `review_context`, `review_focus`, and `settled_decisions` are resolved when a round starts, so an edit to any of them takes effect on the next round. Every round's directory says what it actually ran with: `_run.json` holds the reviewer (its source in `reviewer_source`), `max_findings`, and whether review context and focus were present; `_config.yaml` holds the project config verbatim, calibration and guards included; and `_prompt.md` holds what the reviewer received.
 
 ## Round Lifecycle
 
@@ -85,7 +87,7 @@ One round runs at a time per log destination. The lock is a kernel `flock(2)` on
 
 The lock answers two questions:
 
-- **Is a round running?** If the lock is held, yes. `start_review_round` refuses with `conflict`, built from the lock file's note and the named round's state: which session and round is running, when it started, how long it has been running, the monitor command for that session, and a `next_action` saying to wait and then `collect_round` on that session. The round is not lost, so the right move is to collect it rather than relaunch it.
+- **Is a round running?** If the lock is held, yes. `start_review_round` refuses with `conflict`, built from the lock file's note and the named round's state: which session and round is running, when it started, how long it has been running, and the monitor command for that session.
 - **Is this round dead?** A round whose state says `running` while the lock is free has no runner. When `collect_round`, `session_status`, or `close_session` finds a session's latest round running, it makes one attempt at the lock; if it gets it, it re-reads the round's state while holding the lock and, if the state still says running, records the round failed with `reviewer_failed` and `details.reason: runner_lost`. The re-read matters: a runner writes its final state and then lets go, so a state read before the lock was taken can be stale.
 
 The lock is therefore also the permission to write a running round's state; nothing touches `_state.json` without holding it. The monitor makes the same attempt read-only and never writes: it prints such a round as lost and leaves it for the next server call.
@@ -165,7 +167,7 @@ The assembled prompt is written to `<session_dir>/round-NN/_prompt.md` when the 
 
 Each fact has one home, and the homes are divided by who writes them. `session.json` carries what belongs to the session and nothing else: its id, when it opened, and whether and when it closed. A round directory carries everything about that round. The server writes the inputs and the round's first state; the runner writes the outcome and the final state; `record_round_notes` writes the notes later.
 
-The human documents have machine twins. `_review.json` stores the decoded reviewer object with sorted keys and preserves its values, including numeric spellings and nulls. `_round.md` displays the reviewer's original JSON in its original key order. Mercurius binds the stored reviewer object directly when building triage, checking decision refs, and writing the synopsis. `_notes.json` holds the notes alongside `_notes.md`. The artifact manifest is a round input, so it lives in `_run.json`.
+The human documents have machine twins. `_review.json` stores the decoded reviewer object with sorted keys and preserves its values, including numeric spellings and nulls. `_round.md` displays the reviewer's original JSON in its original key order. Mercurius binds the stored reviewer object directly when building triage, checking decision refs, and writing the synopsis. `_notes.json` holds the notes alongside `_notes.md`. `record_round_notes` writes `_notes.json` first, and `session_status` and the synopsis read it, so a failure writing `_notes.md` comes after the replacement already counts. The artifact manifest is a round input, so it lives in `_run.json`.
 
 A round exists once its `_state.json` exists. A round directory without one is a leftover from a server that died while preparing it; it is not listed, and the next `start_review_round` in that session removes it.
 

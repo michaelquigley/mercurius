@@ -1,18 +1,18 @@
 # User Guide
 
-This guide describes the normal human workflow for using Mercurius with a design agent and a reviewer.
+This guide describes how to use Mercurius with a design agent and a reviewer.
 
 ## Mental Model
 
-You stay in the design agent's chat. The design agent calls Mercurius through MCP. Mercurius runs the configured reviewer against the supplied artifacts and returns structured feedback. You decide what matters, what to fix, what to defer, and when to stop.
+You stay in the design agent's chat. The design agent calls Mercurius through MCP. Mercurius runs the configured reviewer against the supplied artifacts, returns structured feedback, and records the decisions it is given. How much of the triage you do yourself and how much the agent handles is between the two of you; Mercurius has no setting for it and asks for no pauses.
 
-A **session** is a lightweight grouping of one or more **rounds**. Each round is atomic: it snapshots its artifacts, dispatches one review, returns findings, accepts notes/decisions, and that's it. No state from a round flows into the next round in the same session. The common workflow is to open a session and run several rounds in it: review, fix what you and the agent agree on, run another round, and so on - editing the artifacts (and, if needed, the YAML's calibration or guards) between rounds. Close the session when the arc is done.
+A **session** is a lightweight grouping of one or more **rounds**. Each round is atomic: it snapshots its artifacts, dispatches one review, returns findings, and accepts notes and decisions. No state from a round flows into the next round in the same session.
 
 Mercurius is a reviewer broker, not an editor. It reads artifacts, snapshots them, asks for review, and records the audit trail. Artifact edits happen outside Mercurius.
 
 ## Choose the Reviewer, Once
 
-The reviewer is set once per installation, in the user-level config, and every project uses it. Write a starter and edit its `reviewer` block:
+The installation's reviewer is the default for every project. It is set once, in the user-level config. Write a starter and edit its `reviewer` block:
 
 ```sh
 mercurius bootstrap --user
@@ -27,11 +27,11 @@ reviewer:
   model: gpt-6.1-sol
 ```
 
-`impl` is one of `codex`, `claude`, `pi`, or `dummy`. The block also takes `binary_path`, `extra_args`, and `timeout` (default `20m`); see [Configuration](configuration.md). Edits take effect on the next round in every project.
+`impl` is one of `codex`, `claude`, `pi`, or `dummy`. The block also takes `binary_path`, `extra_args`, and `timeout` (default `20m`); see [Configuration](configuration.md). Edits take effect on the next round in every project that uses this reviewer.
 
 ## Prepare a Project
 
-Create a `mercurius.yaml` in the project you want reviewed (`mercurius bootstrap` writes a starter). It holds the calibration for this project and names no reviewer:
+Create a `mercurius.yaml` in the project you want reviewed (`mercurius bootstrap` writes a starter). It holds the calibration for this project and ordinarily names no reviewer:
 
 ```yaml
 max_findings: 8
@@ -46,13 +46,13 @@ review_focus: |
   universal what-to-flag criteria do not already cover.
 ```
 
-A `reviewer` block in `mercurius.yaml` is an error: every tool answers with a `user_error` telling you to remove it, because the reviewer belongs to the user-level config. When one project genuinely needs a different reviewer, say for a second opinion on one arc, give it a `reviewer_override` block instead; Mercurius reports every round that runs on one. See [Configuration](configuration.md#overriding-the-reviewer-for-one-project).
+A `reviewer` block in `mercurius.yaml` is an error: every tool answers with a `user_error` telling you to remove it, because the default reviewer belongs in the user-level config. When one project genuinely needs a different reviewer, say for a second opinion on one arc, give it a `reviewer_override` block instead; it supplies the reviewer even when there is no user-level file, and Mercurius reports every round that runs on one. A user-level file that exists but is invalid still fails every call. See [Configuration](configuration.md#overriding-the-reviewer-for-one-project).
 
 `review_context`, `settled_decisions`, and `review_focus` are configuration-only - they are not MCP tool inputs. Mercurius re-reads `mercurius.yaml` at the start of every round, so editing them between rounds takes effect on the next round with no session reopen.
 
 Use `review_context` for calibration only: the stable framing of what kind of review this is - deployment model, stakes, scope, simplicity-vs-defensiveness preference. It is true in round one and still true in round fourteen.
 
-Use `settled_decisions` for guards: decisions already made that the reviewer should stop raising (for example, an out-of-scope concern it keeps re-flagging). Each entry is `{id, do_not_flag}`; the reviewer reads `do_not_flag`, while `id` is your handle for editing or removing the guard. The usual way a guard is born is that the reviewer raises something, you reject it as out of scope in that round's notes, and then - to stop it coming back - you promote that rejection into a guard. Earn guards by re-litigation; do not add them speculatively.
+Use `settled_decisions` for guards: decisions already made that the reviewer should stop raising (for example, an out-of-scope concern it keeps re-flagging). Each entry is `{id, do_not_flag}`; the reviewer reads `do_not_flag`, while `id` is your handle for editing or removing the guard. Recording a finding as `rejected` does not create a guard; only a `settled_decisions` entry does.
 
 Use `review_focus` to direct the reviewer at project-specific surfaces that the base review philosophy does not already cover. The base prompt already carries the universal subtle-vs-obvious filter, so `review_focus` is typically just one paragraph naming invariants or risks unique to this project.
 
@@ -109,33 +109,32 @@ Ask the design agent to start a round, passing the artifacts under review:
 
 Artifact paths must be absolute and readable by the Mercurius server. Artifact names become snapshot filenames, so keep them short and safe. Names cannot begin with `_`; that prefix is reserved for broker-emitted meta files (`_state.json`, `_run.json`, `_round.md`, `_prompt.md`, `_config.yaml`, `_notes.md`, and the rest) inside the round directory.
 
-Real review rounds can take longer than the MCP client's timeout, so Mercurius runs the round in the background and returns immediately with a monitor command. Run it in a terminal:
+Real review rounds can take longer than the MCP client's timeout, so Mercurius runs the round in the background and returns immediately with a monitor command, which watches the round from a terminal:
 
 ```sh
 mercurius monitor --config /absolute/path/to/mercurius.yaml --session s_... --wait
 ```
 
-When the monitor reports completion, re-engage the design agent and ask it to collect the round.
+Once the monitor reports completion, `collect_round` returns the result.
 
-One round runs at a time per project. If the agent starts a round while another is running, in this session or another, Mercurius refuses with a `conflict` that names the running round. That round is not lost: wait for it, then collect it.
+One round runs at a time per project. If the agent starts a round while another is running, in this session or another, Mercurius refuses with a `conflict`, which names the running round when it can be identified. The running round is unaffected; collect it once it finishes.
 
 Each round has a timeout (`reviewer.timeout`, default `20m`). A round whose reviewer fails, produces invalid output, or runs past its timeout is recorded as failed and stays on disk under its number; `collect_round` reports the failure, and the reviewer's raw output, if any, is kept in the round's `_raw.txt`. The retry is the next round.
 
-## Walk the Findings
+## Read the Findings
 
 `collect_round` returns:
 
-- `triage.findings`: blocking concerns and questions.
+- `triage.findings`: blocking concerns and questions, in the reviewer's order.
 - `triage.advisory_notes`: non-blocking polish or downstream considerations.
-- `triage.next_finding`: the default first blocking finding (highest severity, ties broken by id).
+- `triage.next_finding`: the highest-ranked concern (highest severity, ties broken by id), or a question when there are no concerns.
+- `triage.total_findings` and `triage.remaining_findings`: how many findings block, and how many besides `next_finding`.
 
-The design agent first presents all blocking findings as a brief overview, then presents advisory notes separately, then walks findings one at a time. For each finding, the agent compresses the finding and its proposed solution to the plainest, fewest-words version so you can make a fast call, presents it, and then stops and waits for your decision before acting - confidence that it can predict your answer is not consent. Only after you respond does it implement the fix. Then it stops and waits again before moving to the next finding.
-
-This loop preserves a fresh turn for each finding and keeps the human judgment surface explicit: one finding per turn, both before acting and before advancing.
+These describe the review as returned. Working through them, in whatever order and with whatever pauses, is up to you and your agent.
 
 ## Record Notes and Decisions
 
-After finishing the walk-through (or partway through, when you want to take stock), the design agent calls `record_round_notes`. This implicitly finalizes the round - there is no separate close-round step.
+`record_round_notes` records commentary and decisions for a completed round. It is optional, and there is no separate close-round step. Each successful call replaces the round's commentary and decisions, so a commentary-only call clears earlier decisions.
 
 ```json
 {
@@ -151,21 +150,17 @@ After finishing the walk-through (or partway through, when you want to take stoc
 
 Dispositions are `fixed`, `rejected`, or `deferred`:
 
-- `fixed`: agreed and addressed in the artifacts.
-- `rejected`: disagreed with the finding.
-- `deferred`: agreed but explicitly not addressing now.
+- `fixed`: addressed in the artifacts.
+- `rejected`: declined, for example as out of scope.
+- `deferred`: acknowledged, to be handled later.
 
 Decision refs match a concern, question, or advisory_note id from this round. Decisions are written to `_notes.json` and `_notes.md` inside the round directory; the immutable round log itself is not touched. A failed round takes no notes. Decisions do not carry forward into other rounds in the same session - each round starts cold.
 
-## Decide Whether to Continue
+## Another Round, or Close
 
-After a round is finalized, you and the agent have three natural options:
+Another round in the same session takes a fresh snapshot of the artifacts and gets a fresh review. Edits made between rounds, to `mercurius.yaml` (calibration, guards, `max_findings`) or to the user-level reviewer, are picked up automatically, since both files are re-read at the start of each round.
 
-- **Run another round in the same session**: the normal next pass - re-snapshot the updated artifacts and get a fresh review. Any edits you made between rounds, to `mercurius.yaml` (calibration, guards, `max_findings`) or to the user-level reviewer, are picked up automatically, since both files are re-read at the start of each round.
-- **Close the session and open a new one**: still available, but no longer necessary just to pick up YAML edits - closing and reopening used to be the only moment the config was re-read, and that is no longer the case.
-- **Stop**: the latest round verdict is `ready_to_build`, or the remaining findings are advisory / deferred / rejected and below the noise floor for your stated `review_context`.
-
-`ready_to_build` does not mean zero findings. It means the remaining findings are below the noise floor for the implementer the artifacts are written for, under the stated `review_context`. Advisory notes never block readiness.
+A `ready_to_build` verdict means the reviewer reported no blocking findings under your `review_context`. It can still carry advisory notes, which never block readiness.
 
 Close the session with:
 
@@ -173,4 +168,4 @@ Close the session with:
 { "session_id": "s_..." }
 ```
 
-There is no verdict on `close_session` - outcomes live on individual rounds. Closing a session marks the arc done and writes `<session>/_synopsis.md`, a tidy human-readable summary of every round, failed ones included (state, reviewer, verdicts, findings, decisions, commentary). The path is returned as `synopsis_path` in the close response; open it when you want one durable artifact that describes what happened in this session without walking each round directory.
+There is no verdict on `close_session` - outcomes live on individual rounds. Closing a session marks the arc done and writes `<session>/_synopsis.md`, a tidy human-readable summary of every round, failed ones included (state, reviewer, verdicts, findings, decisions, commentary). The path is returned as `synopsis_path` in the close response; open it when you want one durable artifact that describes what happened in this session without walking each round directory. The synopsis is written once, at close. Notes recorded afterward update the round's notes files and `session_status`, and leave it unchanged.

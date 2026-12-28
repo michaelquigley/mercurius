@@ -93,37 +93,76 @@ func TestMonitorLeavesLogDestinationUnchanged(t *testing.T) {
 	}
 }
 
-// --wait watches the latest round's state until it reaches an outcome.
+// --wait watches the latest round's state until it reaches an outcome, and each
+// outcome names the session and round without assigning anyone a next step.
 func TestMonitorWaitsForRoundOutcome(t *testing.T) {
 	previous := monitorPollInterval
 	monitorPollInterval = 10 * time.Millisecond
 	t.Cleanup(func() { monitorPollInterval = previous })
 
-	project, logDest, sessionID := monitorFixture(t, true)
-	lock, err := runlock.TakeOnce(logDest)
-	if err != nil {
-		t.Fatalf("hold the lock as a live runner would: %v", err)
+	tests := []struct {
+		name   string
+		finish func(*store.State)
+		want   []string
+	}{
+		{
+			name: "completed",
+			finish: func(state *store.State) {
+				state.State = store.RoundCompleted
+			},
+			want: []string{"round 1 completed", "log: '"},
+		},
+		{
+			name: "failed",
+			finish: func(state *store.State) {
+				state.State = store.RoundFailed
+				state.Error = store.NewStoredError(store.CodeReviewerFailed, "reviewer failed", "", nil, state.UpdatedAt)
+			},
+			want: []string{"round 1 failed", "error: reviewer_failed - reviewer failed"},
+		},
+		{
+			name: "lost",
+			want: []string{"round 1 lost", "the round is marked running but its runner is gone"},
+		},
 	}
-	roundDir := store.RoundDir(store.SessionDir(logDest, sessionID), 1)
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		state, _ := store.ReadState(roundDir)
-		now := time.Now().UTC()
-		state.State = store.RoundCompleted
-		state.CompletedAt = &now
-		_ = store.WriteState(roundDir, state)
-		lock.Release()
-	}()
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			project, logDest, sessionID := monitorFixture(t, true)
+			lock, err := runlock.TakeOnce(logDest)
+			if err != nil {
+				t.Fatalf("hold the lock as a live runner would: %v", err)
+			}
+			roundDir := store.RoundDir(store.SessionDir(logDest, sessionID), 1)
+			go func() {
+				time.Sleep(100 * time.Millisecond)
+				if test.finish != nil {
+					state, _ := store.ReadState(roundDir)
+					now := time.Now().UTC()
+					state.UpdatedAt = now
+					state.CompletedAt = &now
+					test.finish(&state)
+					_ = store.WriteState(roundDir, state)
+				}
+				lock.Release()
+			}()
 
-	out, err := runMonitor(t, project, "--session", sessionID, "--wait")
-	if err != nil {
-		t.Fatalf("monitor --wait: %v\n%s", err, out)
-	}
-	if !strings.Contains(out, "round 1 running") || !strings.Contains(out, "round 1 completed") {
-		t.Fatalf("expected the running round and then its completion:\n%s", out)
-	}
-	if !strings.Contains(out, "collect_round for session '"+sessionID+"' round 1") {
-		t.Fatalf("expected the next step to name the round:\n%s", out)
+			out, err := runMonitor(t, project, "--session", sessionID, "--wait")
+			if err != nil {
+				t.Fatalf("monitor --wait: %v\n%s", err, out)
+			}
+			if !strings.Contains(out, "round 1 running") {
+				t.Fatalf("expected the running round first:\n%s", out)
+			}
+			want := append([]string{"\nsession '" + sessionID + "' " + test.want[0] + "\n"}, test.want[1:]...)
+			for _, line := range want {
+				if !strings.Contains(out, line) {
+					t.Fatalf("expected %q:\n%s", line, out)
+				}
+			}
+			if strings.Contains(out, "next:") || strings.Contains(out, "design agent") {
+				t.Fatalf("the monitor assigns nobody a next step:\n%s", out)
+			}
+		})
 	}
 }
 
@@ -293,8 +332,8 @@ func TestBootstrapCommandWritesConfig(t *testing.T) {
 	if got := out.String(); !strings.Contains(got, "wrote '") || !strings.Contains(got, "mercurius.yaml") {
 		t.Fatalf("expected wrote-confirmation in output, got %q", got)
 	}
-	if got := out.String(); !strings.Contains(got, "agent-guide.md") {
-		t.Fatalf("expected success message to point at the agent guide, got %q", got)
+	if got := out.String(); !strings.Contains(got, "https://github.com/michaelquigley/mercurius/blob/main/docs/current/agent-guide.md") {
+		t.Fatalf("expected success message to point at the published agent guide, got %q", got)
 	}
 
 	// re-running without --force refuses to clobber and leaves the file alone.

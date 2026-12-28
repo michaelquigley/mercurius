@@ -178,7 +178,6 @@ func (b *Broker) StartReviewRound(ctx context.Context, req StartRoundRequest) (S
 		StartedAt:      startedAt,
 		StatusPath:     filepath.Join(roundDir, store.StateFileName),
 		MonitorCommand: b.monitorCommand(session.SessionID),
-		NextAction:     startNextAction(reviewerCfg, resolved.ReviewerSource),
 	}, nil
 }
 
@@ -246,17 +245,13 @@ func (b *Broker) prepareRound(roundDir string, sessionID string, roundNumber int
 func (b *Broker) runningConflict(logDestination string) error {
 	note, err := runlock.ReadNote(logDestination)
 	if err != nil || !store.ValidSessionID(note.SessionID) || note.RoundNumber <= 0 {
-		return brokerError(CodeConflict, "a review round is already running in this project", nil, map[string]any{
-			"next_action": "do not start another round or open a new session to get around this; tell the user a round is already running and wait for it to finish",
-		})
+		return brokerError(CodeConflict, "a review round is already running in this project", nil, nil)
 	}
 	details := map[string]any{
 		"running_session_id":     note.SessionID,
 		"running_round_number":   note.RoundNumber,
 		"started_by_this_server": note.ServerPID == b.pid,
 		"monitor_command":        b.monitorCommand(note.SessionID),
-		"next_action": fmt.Sprintf("do not start another round or open a new session to get around this; tell the user round %d of session '%s' is still running, wait for it to finish, then call collect_round on session '%s'",
-			note.RoundNumber, note.SessionID, note.SessionID),
 	}
 	startedAt := note.StartedAt
 	roundDir := store.RoundDir(store.SessionDir(logDestination, note.SessionID), note.RoundNumber)
@@ -627,17 +622,6 @@ func (b *Broker) noReviewerError() error {
 	return brokerError(CodeUserError,
 		fmt.Sprintf("no reviewer is configured; set a 'reviewer' block in the user-level config '%s' (mercurius bootstrap --user writes a starter)", userPath),
 		nil, map[string]any{"user_config_path": userPath})
-}
-
-// startNextAction tells the agent what to do while a round runs. a round on a
-// project override is said out loud: the operator chose the installation's
-// reviewer once, and a project that departs from it should not do so quietly.
-func startNextAction(reviewerCfg config.ReviewerConfig, source string) string {
-	const base = "tell the user this review is running; they can monitor it with the monitor_command and re-engage you when the round completes"
-	if source != config.SourceProjectOverride {
-		return base
-	}
-	return fmt.Sprintf("tell the user this round runs on the project's reviewer_override ('%s', impl '%s'), not the installation's reviewer; then %s", reviewerCfg.Name, reviewerCfg.Impl, base)
 }
 
 func (b *Broker) monitorCommand(sessionID string) string {

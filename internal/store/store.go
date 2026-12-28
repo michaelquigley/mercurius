@@ -168,7 +168,7 @@ type Notes struct {
 	RecordedAt time.Time
 }
 
-// Decision is one human disposition for a reviewer ref.
+// Decision is one disposition for a reviewer ref.
 type Decision struct {
 	Ref         string
 	Disposition string

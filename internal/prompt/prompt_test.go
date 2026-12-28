@@ -125,6 +125,16 @@ func TestBuildOmitsPriorDecisionsSection(t *testing.T) {
 	}
 }
 
+// needs_discussion says a blocking question is open without saying who settles
+// it.
+func TestBuildDefinesNeedsDiscussionWithoutNamingWhoDecides(t *testing.T) {
+	prompt, _ := Build(Request{})
+	want := "- `needs_discussion`: the artifacts are close, but at least one readiness-blocking question is open that should be adjudicated before proceeding.\n"
+	if !strings.Contains(prompt, want) {
+		t.Fatalf("expected the needs_discussion definition in prompt; got:\n%s", prompt)
+	}
+}
+
 func TestBuildIncludesCrossArrayUniquenessInstruction(t *testing.T) {
 	prompt, _ := Build(Request{})
 	want := "every id appearing in `concerns`, `questions`, or `advisory_notes` must be unique across all three arrays"

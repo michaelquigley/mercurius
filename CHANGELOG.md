@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## v0.3.0
+
+CHANGE: **Tool results no longer tell the calling agent what to do next.** `next_action` is gone from the `start_review_round`, `collect_round`, and `record_round_notes` results and from the `details` of a launch `conflict`, and `triage.guidance` is gone from `collect_round`. A client that requires any of these fields breaks. The facts stay: state, reviewer and source, `monitor_command`, the running round's details, and the structured triage. A launch refused while the lock's note cannot be read now has empty `details`. How to present findings, when to pause, and whether to run another round are for the agent and its operator. Existing sessions, logs, notes, and synopses need no migration.
+
+CHANGE: **`mercurius monitor --wait` prints different outcome lines.** It reports the outcome of a round it waited for as `session '<id>' round <n> completed` (or `failed`, or `lost`) and no longer prints a `next:` line. A round that had already finished when the monitor started is shown in the session view only, as before. Anything that matches the old lines needs updating.
+
+CHANGE: Tool and argument descriptions cover inputs, effects, constraints, and recovery, and no longer script the conversation. `record_round_notes` now says that each call replaces the round's commentary and decisions.
+
+CHANGE: The `needs_discussion` definition sent to the reviewer no longer says who settles the question.
+
+CHANGE: The agent guide is now a short technical reference. `mercurius bootstrap` prints its published address, and the starter `mercurius.yaml` no longer advises when to add a guard.
+
 ## v0.2.1
 
 CHANGE: **Tool results and session files change shape.** A field with nothing to report is now left out where it used to be `null`, an empty list is `[]`, and timestamps in tool results carry fractional seconds. Field names are unchanged.

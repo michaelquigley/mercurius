@@ -9,7 +9,6 @@
       "source_path": "<project>/design.md"
     }
   ],
-  "next_action": "pause and tell the user this round returned no blocking findings, with triage.advisory_notes separate if present; ask whether to record notes, start another review round, or close the session",
   "reviewers": [
     {
       "raw": {
@@ -27,7 +26,6 @@
   "triage": {
     "advisory_notes": [],
     "findings": [],
-    "guidance": "No concerns or questions were returned. Summarize that there are no blocking findings, present triage.advisory_notes separately if present, then ask whether to record notes, start another review round, or close the session.",
     "remaining_findings": 0,
     "total_findings": 0
   }
