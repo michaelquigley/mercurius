@@ -14,6 +14,7 @@ Documentation is split by whether it describes the implementation that exists to
 
 ## Future
 
+- [Agent-owned review workflow](future/agent-owned-review-workflow.md) and [implementation plan](future/agent-owned-review-workflow-work-order.md)
 - [Review round modes](future/review-round-modes.md)
 - [Fidelity gate](future/fidelity-gate.md)
 - [Web monitor and trajectory analytics](future/web-monitor-and-trajectory.md)
