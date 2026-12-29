@@ -54,7 +54,11 @@ func (r *Reviewer) Review(ctx context.Context, req reviewer.ReviewRequest) (revi
 		return reviewer.ReviewResponse{}, errors.New("claude reviewer schema is required")
 	}
 
-	stdout, stderr, runErr := r.run(ctx, req.WorkingDir, req.Prompt, req.Schema, req.Started)
+	schema, schemaErr := schemaArgument(req.Schema)
+	if schemaErr != nil {
+		return reviewer.ReviewResponse{}, schemaErr
+	}
+	stdout, stderr, runErr := r.run(ctx, req.WorkingDir, req.Prompt, schema, req.Started)
 
 	raw, env, parseErr := parseEnvelope(stdout)
 	if parseErr == nil {
@@ -73,6 +77,27 @@ func (r *Reviewer) Review(ctx context.Context, req reviewer.ReviewRequest) (revi
 		reviewer.OutputSection{Name: "stdout", Bytes: stdout},
 		reviewer.OutputSection{Name: "stderr", Bytes: stderr},
 	)
+}
+
+// claude code rejects the draft 2020-12 declaration in --json-schema.
+// omit it only from the argument, preserving the round's finding limits.
+func schemaArgument(schema json.RawMessage) (json.RawMessage, error) {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(schema, &doc); err != nil {
+		return nil, fmt.Errorf("decode claude reviewer schema: %w", err)
+	}
+	if doc == nil {
+		return nil, errors.New("claude reviewer schema must be a json object")
+	}
+	if _, ok := doc["$schema"]; !ok {
+		return schema, nil
+	}
+	delete(doc, "$schema")
+	arg, err := json.Marshal(doc)
+	if err != nil {
+		return nil, fmt.Errorf("encode claude reviewer schema: %w", err)
+	}
+	return arg, nil
 }
 
 func (r *Reviewer) run(ctx context.Context, workingDir string, prompt string, schema json.RawMessage, started func(pid int)) ([]byte, []byte, error) {

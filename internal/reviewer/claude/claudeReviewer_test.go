@@ -1,12 +1,14 @@
 package claude
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,7 +25,7 @@ func TestReviewerRunsClaudeWithPromptSchemaAndArgs(t *testing.T) {
 		stdout: successEnvelope(validReviewOutput()),
 	})
 	workingDir := t.TempDir()
-	reqSchema := json.RawMessage(`{"type":"object"}`)
+	reqSchema := json.RawMessage(`{ "type": "object" }`)
 
 	r := New(Options{
 		BinaryPath: helper.binaryPath,
@@ -57,7 +59,7 @@ func TestReviewerRunsClaudeWithPromptSchemaAndArgs(t *testing.T) {
 	assertArgSequence(t, args, []string{
 		"-p",
 		"--output-format", "json",
-		"--json-schema", `{"type":"object"}`,
+		"--json-schema", `{ "type": "object" }`,
 		"--permission-mode", "plan",
 		"--no-session-persistence",
 	})
@@ -71,6 +73,70 @@ func TestReviewerRunsClaudeWithPromptSchemaAndArgs(t *testing.T) {
 		t.Fatalf("stdin mismatch: %q", stdin)
 	}
 	assertSameDir(t, readFile(t, helper.pwdPath), workingDir)
+}
+
+func TestReviewerOmitsOnlySchemaDeclaration(t *testing.T) {
+	reqSchema := schema.ReviewOutputSchemaWithMaxFindings(2)
+	original := bytes.Clone(reqSchema)
+	var want map[string]any
+	if err := json.Unmarshal(original, &want); err != nil {
+		t.Fatal(err)
+	}
+	if want["$schema"] != "https://json-schema.org/draft/2020-12/schema" {
+		t.Fatalf("unexpected draft declaration: %v", want["$schema"])
+	}
+	properties, _ := want["properties"].(map[string]any)
+	for _, name := range []string{"concerns", "questions"} {
+		array, _ := properties[name].(map[string]any)
+		if array["maxItems"] != float64(2) {
+			t.Fatalf("%s maxItems = %v, want 2", name, array["maxItems"])
+		}
+	}
+	delete(want, "$schema")
+
+	helper := newFakeClaude(t, fakeClaudeOptions{stdout: successEnvelope(validReviewOutput())})
+	r := New(Options{BinaryPath: helper.binaryPath})
+	if _, err := r.Review(context.Background(), reviewer.ReviewRequest{
+		Prompt:     "review",
+		Schema:     reqSchema,
+		WorkingDir: t.TempDir(),
+	}); err != nil {
+		t.Fatalf("review failed: %v", err)
+	}
+	if !bytes.Equal(reqSchema, original) {
+		t.Fatal("review changed the request schema")
+	}
+
+	args := helper.args(t)
+	i := slices.Index(args, "--json-schema")
+	if i < 0 || i+1 >= len(args) {
+		t.Fatal("missing --json-schema argument")
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(args[i+1]), &got); err != nil {
+		t.Fatalf("decode --json-schema: %v", err)
+	}
+	if draft, ok := got["$schema"]; ok {
+		t.Fatalf("--json-schema still declares %v", draft)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("--json-schema differs from the remaining request schema:\n got: %v\nwant: %v", got, want)
+	}
+}
+
+func TestReviewerRejectsInvalidSchemaBeforeLaunch(t *testing.T) {
+	helper := newFakeClaude(t, fakeClaudeOptions{stdout: successEnvelope(validReviewOutput())})
+	r := New(Options{BinaryPath: helper.binaryPath})
+	for _, input := range []string{`{`, `null`, `[]`} {
+		_, err := r.Review(context.Background(), reviewer.ReviewRequest{
+			WorkingDir: t.TempDir(),
+			Schema:     json.RawMessage(input),
+			Started:    func(int) { t.Errorf("launched claude for schema %q", input) },
+		})
+		if err == nil || !strings.Contains(err.Error(), "schema") {
+			t.Errorf("expected schema error for %q, got: %v", input, err)
+		}
+	}
 }
 
 func TestReviewerOmitsModelWhenUnset(t *testing.T) {

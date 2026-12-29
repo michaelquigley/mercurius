@@ -226,6 +226,8 @@ The Claude reviewer runs `claude -p` with:
 - assembled prompt delivered on stdin
 - the schema-validated object read from the envelope's `structured_output` field, falling back to extracting a JSON object from the `result` text
 
+Claude Code can reject the draft 2020-12 declaration before it reads the prompt. For `--json-schema` only, the Claude reviewer omits the top-level `$schema` field. The argument keeps all other fields, including the round's `maxItems` limits on `concerns` and `questions`. The prompt and the runner's canonical schema retain the declaration. The runner still checks the combined finding limit.
+
 `--bare` is intentionally not passed, so claude inherits the operator's logged-in credentials. An envelope that reports `is_error`, as a logged-out operator's does, surfaces its message as the reviewer error. Usage notes record the binary, model, subtype, cost, turn count, duration, and session id.
 
 The pi reviewer runs `pi -p --mode json` with:
