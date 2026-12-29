@@ -1,9 +1,8 @@
 ---
 title: artifact paths and naming
-state: researching
+state: pending
 created: 2026-09-18
 tags: [defect]
-milestone: v0.2.x
 ---
 
 two issues with artifacts:

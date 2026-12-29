@@ -47,6 +47,6 @@ The trigger to revisit: a build for another platform.
 ## Related
 
 - `docs/current/operations.md` — the residuals the shipped design leaves open on purpose.
-- `docs/future/roadmap/bind-project-data-through-dd.md` — moving the on-disk files, the MCP payloads, and the review-output parse onto `dd`.
+- `docs/future/bind-project-data-through-dd/index.md` — moving the on-disk files, the MCP payloads, and the review-output parse onto `dd`.
 - `fidelity-gate.md` — leans on the standing refusal to keep a queryable corpus of past sessions, which this work left intact.
 - `web-monitor-and-trajectory.md` — reads the on-disk session and round files as its substrate.

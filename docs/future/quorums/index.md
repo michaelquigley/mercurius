@@ -1,9 +1,8 @@
 ---
 title: quorums
-state: researching
+state: pending
 created: 2026-08-18
 tags: [epic, spike]
-milestone: v0.1.x
 ---
 
 support multiple reviewers.

@@ -1,0 +1,8 @@
+tags: [epic, story, feature, enhancement, defect, documentation, punchlist, spike]
+slots:
+  subsystem:
+    many: []
+  milestone:
+    one: []
+  source:
+    one: []

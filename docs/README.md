@@ -20,4 +20,4 @@ Documentation is split by whether it describes the implementation that exists to
 - [Web monitor and trajectory analytics](future/web-monitor-and-trajectory.md)
 - [Sessions on disk follow-ups](future/sessions-on-disk-followups.md)
 - [Settled-decisions follow-ups](future/settled-decisions-followups.md)
-- [Roadmap](future/roadmap/)
+- [Roadmap](future/), one directory per item
