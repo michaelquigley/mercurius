@@ -8,7 +8,11 @@ See `docs/current/` for documentation that describes the current implementation.
 
 See `docs/future/` for deferred designs, speculative changes, and notes about behavior that is not implemented yet. Do not document future behavior in `docs/current/` until the code exists and tests cover the behavior.
 
-M1-M4 established the Go scaffold, reviewer interface, structured review schema, Codex subprocess reviewer, broker/session orchestration, prompt assembly, snapshotting, log writing, dummy reviewer test support, configuration loading, MCP stdio tool surface, background review rounds, CLI monitoring, review context, and advisory notes. The model was later simplified to single-shot rounds grouped under a lightweight session container; decisions log carry-forward, the convergence signal, the per-session budget, and the close_session verdict were removed in that pass. Sessions then moved onto disk: the server holds no session state between tool calls, reads `mercurius.yaml` and the user-level config per call rather than at startup, and records each round's inputs, state, and outcome as machine files in the round directory; one round runs at a time per log destination under a kernel lock. Each round runs in its own detached runner process (`mercurius run-round`), which outlives the server, holds the lock, and takes its reviewer down with it when it dies. The reviewer is set once per installation in the user-level config (`~/.config/mercurius/config.yaml`); a project overrides it only through `reviewer_override`, and a plain `reviewer` block in `mercurius.yaml` is an error. Project data is then bound through `dd` throughout: machine files are read strictly, tool arguments are checked against hand-written input schemas and bound strictly, and an unknown key in either config file is an error.
+M1-M4 established the Go scaffold, reviewer interface, structured review schema, Codex subprocess reviewer, broker/session orchestration, prompt assembly, snapshotting, log writing, dummy reviewer test support, configuration loading, MCP stdio tool surface, background review rounds, CLI monitoring, review context, and advisory notes. The model was later simplified to single-shot rounds grouped under a lightweight session container; decisions log carry-forward, the convergence signal, the per-session budget, and the close_session verdict were removed in that pass. Sessions then moved onto disk: the server holds no session state between tool calls, reads `mercurius.yaml` and the user-level config per call rather than at startup, and records each round's inputs, state, and outcome as machine files in the round directory; one round runs at a time per log destination under a kernel lock. Each round runs in its own detached runner process (`mercurius run-round`), which outlives the server, holds the lock, and takes its reviewer down with it when it dies. The reviewer is set once per installation in the user-level config (`~/.config/mercurius/config.yaml`); a project overrides it only through `reviewer_override`, and a plain `reviewer` block in `mercurius.yaml` is an error. Project data is then bound through `dd` throughout: machine files are read strictly, tool arguments are checked against hand-written input schemas and bound strictly, and an unknown key in either config file is an error. Tool results and descriptions then stopped directing the calling agent: Mercurius reports what happened and records the commentary and decisions it is given, and how findings are presented, when to pause, and whether to run another round belong to the calling agent and its operator.
+
+## public repository
+
+This repository is public. Michael's constellation, the guidance his agents work from, is private, and so are the `terminus-canon` qualities and the review prompts Terminus builds from them. Do not quote or paraphrase any of it in anything written here, including the journal and roadmap items. Naming a quality, a finding id, or a review run is fine, and so is saying what the code does about one. Keep machine-specific paths and launch details out as well.
 
 ## tech stack
 
@@ -18,7 +22,7 @@ M1-M4 established the Go scaffold, reviewer interface, structured review schema,
 - **logging**: github.com/michaelquigley/df/dl
 - **MCP**: github.com/modelcontextprotocol/go-sdk/mcp
 - **schema validation**: github.com/santhosh-tekuri/jsonschema/v6
-- **build/test**: standard `go build`, `go vet`, and `go test`
+- **build/test**: the `Makefile`; see build and checks below
 
 ## package structure
 
@@ -43,6 +47,14 @@ M1-M4 established the Go scaffold, reviewer interface, structured review schema,
 - `docs/future/` - future-facing specs, work orders, ideas, and deferred designs
 - `README.md` - user-facing overview
 
+## build and checks
+
+- `make test` is the gate: `go test ./... -count=1`, then `go vet ./...`. CI runs the same target. Run it before handing work back.
+- Live reviewer tests sit behind the `integration` build tag and are not part of the gate; the reviewer READMEs say how to run them. `make test` does not compile them, so run `go vet -tags integration ./...` after changing a reviewer or a type the reviewers share.
+- `make` is `go install ./...`, and `make clean` removes every file in `GOBIN`. Both assume a `GOBIN` that belongs to this project alone; check it before running either. `go build ./...` is enough to know the tree compiles.
+- The Mercurius tools in an agent's harness run the build that harness was given, not the working tree, so calling them does not test a change. To try one, run the built binary against a temporary project outside the repository; a `dummy` reviewer through `reviewer_override` runs a round without a real review. `mercurius version` says which build a shell has.
+- `make push` stages the installed binary for delivery to the hosts that run it. Delivery, release versions, and tags are Michael's.
+
 ## documentation rules
 
 1. `docs/current/` is the source of truth for current behavior. Keep it accurate when changing user-facing tools, config, schema, session behavior, reviewer behavior, logs, or monitor output.
@@ -52,6 +64,12 @@ M1-M4 established the Go scaffold, reviewer interface, structured review schema,
 3. When a future feature is implemented, re-synthesize the relevant `docs/future/` material into the `docs/current/` documentation as part of the implementation. Prefer a holistic merge that updates the current user guide, architecture, config, tool, and operations docs as appropriate; directly moving a future doc is only right when it already matches the current-doc structure and voice. Leave only still-deferred material in `docs/future/`.
 
 4. Keep `README.md` concise. It should orient users and link to `docs/current/` and specific high-value guides rather than duplicating full reference material.
+
+5. Record user-visible changes in `CHANGELOG.md` under `## Unreleased`, as prose entries led by `FEATURE:`, `CHANGE:`, or `FIX:` and written for someone using Mercurius. A change that breaks a client or needs a migration opens with a bold sentence saying so.
+
+6. A hazard the design leaves open on purpose is listed under Residuals in `docs/current/operations.md`.
+
+7. `docs/README.md` lists the documents in `docs/current/` and `docs/future/`, and this file's project context and package structure describe the project as built. Update them in the change that makes them stale.
 
 ## project rules
 
