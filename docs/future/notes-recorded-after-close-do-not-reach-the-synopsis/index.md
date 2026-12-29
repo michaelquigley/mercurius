@@ -1,6 +1,7 @@
 ---
 title: notes recorded after close do not reach the synopsis
-state: inbox
+state: horizon
+since: 2026-12-29
 created: 2026-12-27
 tags: [enhancement]
 log:

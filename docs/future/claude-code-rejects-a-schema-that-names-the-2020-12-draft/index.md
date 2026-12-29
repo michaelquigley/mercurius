@@ -1,6 +1,7 @@
 ---
 title: claude code rejects a schema that names the 2020-12 draft
-state: horizon
+state: pending
+since: 2026-12-29
 created: 2026-11-24
 tags: [defect]
 source: narratus stage 3; narratus docs/journal/2026-11-24.md
