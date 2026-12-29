@@ -10,7 +10,6 @@ func TestBuildIncludesRequiredSectionsInOrder(t *testing.T) {
 		Artifacts: []Artifact{
 			{
 				Name:         "design",
-				SourcePath:   "/tmp/design.md",
 				SnapshotPath: "/tmp/session/round-01/design",
 				Hash:         "sha256:abc",
 				Content:      []byte("design content"),
@@ -166,7 +165,6 @@ func TestBuildUsesDynamicArtifactFences(t *testing.T) {
 		Artifacts: []Artifact{
 			{
 				Name:         "design",
-				SourcePath:   "/tmp/design.md",
 				SnapshotPath: "/tmp/session/round-01/design",
 				Hash:         "sha256:abc",
 				Content:      []byte("```\ninside\n```"),

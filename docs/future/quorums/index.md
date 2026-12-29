@@ -5,12 +5,20 @@ created: 2026-08-18
 tags: [epic, spike]
 ---
 
-Explore getting independent reviews of the same snapshot. If two reviewers disagree about whether a plan is ready to build, can the caller see what each caught and decide what to change?
+Explore running several independent review passes on one snapshot to catch issues a single reader misses. Reviewers could share a brief or concentrate on different aspects of the design.
+
+The design agent proposes how many passes would help, what each should examine and why. The agent and operator discuss the proposal and settle on an approach together. Mercurius would run and record the agreed passes.
 
 ## background
 
-The panel sketch in [Review round modes][panel] keeps each review separate. It leaves open whether anyone wants a vote or a minimum number of replies. Today each round resolves one reviewer and takes a fresh snapshot. Two rounds can review different drafts.
+In practice, another reader often turns up something new. A problem that only one reader spots can be the reason the extra pass was worthwhile. The [panel sketch][panel] keeps each review separate. Today each round resolves one reviewer and takes a fresh snapshot. Two rounds can review different drafts.
 
-One case to try is two reviewers both returning a finding called `C-1`. A decision today identifies a finding by its round and ref alone. How would the caller record a decision about just one of them?
+## what to try
+
+On the same draft, compare three general reviews with one general review and two focused passes. For a change to how rounds run, one reader might trace what survives a crash and another what a caller can learn from each error. Give every reader the whole draft and keep the other reviews out of sight.
+
+Which additional findings changed the design? How much repeated material did the caller have to read to find them?
+
+Two passes can both return a finding called `C-1`, even with the same reviewer and model. How would the caller record a decision about just one of them?
 
 [panel]: ../review-round-modes.md#panel-mode

@@ -91,6 +91,9 @@ func TestSessionLifecycleAcrossBrokers(t *testing.T) {
 	if req.Artifacts[0].Path != filepath.Join(round1Dir, "design") {
 		t.Fatalf("reviewer artifact path = %q, want the snapshot", req.Artifacts[0].Path)
 	}
+	if !strings.Contains(req.Prompt, "Snapshot path: "+req.Artifacts[0].Path) || strings.Contains(req.Prompt, design) {
+		t.Fatal("the artifact block should give the reviewer only the snapshot path")
+	}
 	assertRoundLogStructure(t, filepath.Join(round1Dir, store.RoundLogFileName), open.SessionID, 1, []string{"design"}, []string{"dummy"})
 
 	if _, err := h.broker().RecordRoundNotes(ctx, RecordRoundNotesRequest{
@@ -105,6 +108,9 @@ func TestSessionLifecycleAcrossBrokers(t *testing.T) {
 		t.Fatalf("notes not written:\n%s", content)
 	}
 	logContent := readFile(t, filepath.Join(round1Dir, store.RoundLogFileName))
+	if !strings.Contains(logContent, design) {
+		t.Fatal("round log missing the artifact source path")
+	}
 	if strings.Contains(logContent, "fix landed") {
 		t.Fatalf("round log should not carry notes content: %s", logContent)
 	}
@@ -1329,7 +1335,9 @@ func TestStartRoundArtifactValidation(t *testing.T) {
 		{name: "slash", artifacts: []Artifact{{Name: "bad/name", Path: validPath}}},
 		{name: "dot", artifacts: []Artifact{{Name: ".", Path: validPath}}},
 		{name: "underscore prefix", artifacts: []Artifact{{Name: "_secret", Path: validPath}}},
-		{name: "non absolute", artifacts: []Artifact{{Name: "design", Path: "design.md"}}},
+		{name: "empty path", artifacts: []Artifact{{Name: "design"}}},
+		{name: "missing relative path", artifacts: []Artifact{{Path: "missing.md"}}},
+		{name: "duplicate default", artifacts: []Artifact{{Path: validPath}, {Name: filepath.Base(validPath), Path: validPath}}},
 		{name: "missing", artifacts: []Artifact{{Name: "design", Path: filepath.Join(t.TempDir(), "missing.md")}}},
 	}
 	for _, test := range tests {
@@ -1344,6 +1352,60 @@ func TestStartRoundArtifactValidation(t *testing.T) {
 			assertNoRounds(t, open.SessionDir)
 		})
 	}
+}
+
+func TestRelativeArtifactFollowsSymlinkBeforeParent(t *testing.T) {
+	h := newHarness(t, newScriptedReviewer(scriptedResponse{raw: validReviewOutput("ready_to_build")}), baseConfig)
+	project := filepath.Dir(h.configPath)
+	shared := t.TempDir()
+	if err := os.Mkdir(filepath.Join(shared, "drafts"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(shared, "drafts"), filepath.Join(project, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for dir, content := range map[string]string{shared: "shared", project: "project"} {
+		if err := os.WriteFile(filepath.Join(dir, "design.md"), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open, err := h.broker().OpenSession(context.Background(), OpenSessionRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	round, err := h.startAndCollect(open.SessionID, []Artifact{{Path: "link/../design.md"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSnapshot(t, round.Manifest[0], "shared")
+	if readFile(t, round.Manifest[0].SourcePath) != "shared" {
+		t.Fatal("manifest points to a different source")
+	}
+}
+
+func TestSnapshotArtifactErrors(t *testing.T) {
+	dir := t.TempDir()
+	artifacts := []Artifact{{Name: "design.md", Path: writeArtifactFile(t, "new")}}
+	target := filepath.Join(dir, "design.md")
+	if err := os.WriteFile(target, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := snapshotArtifacts(dir, artifacts)
+	assertBrokerCode(t, err, CodeUserError)
+	if readFile(t, target) != "original" {
+		t.Fatal("existing snapshot was overwritten")
+	}
+
+	missing := filepath.Join(dir, "missing")
+	_, _, err = snapshotArtifacts(missing, artifacts)
+	assertBrokerCode(t, err, CodeInternalError)
+	if got := ErrorInfoFrom(err).Details["snapshot_path"]; got != filepath.Join(missing, "design.md") {
+		t.Fatalf("unexpected snapshot path: %v", got)
+	}
+
+	artifacts[0] = Artifact{Name: "other.md", Path: missing}
+	_, _, err = snapshotArtifacts(dir, artifacts)
+	assertBrokerCode(t, err, CodeUserError)
 }
 
 func TestOpenSessionRejectsBadLogDestination(t *testing.T) {

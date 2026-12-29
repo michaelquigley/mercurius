@@ -101,13 +101,15 @@ Ask the design agent to start a round, passing the artifacts under review:
 {
   "session_id": "s_...",
   "artifacts": [
-    { "name": "design", "path": "/abs/path/to/project/design.md" },
-    { "name": "work-order", "path": "/abs/path/to/project/work-order.md" }
+    { "path": "docs/design.md" },
+    { "path": "docs/Review Plan.md" }
   ]
 }
 ```
 
-Artifact paths must be absolute and readable by the Mercurius server. Artifact names become snapshot filenames, so keep them short and safe. Names cannot begin with `_`; that prefix is reserved for broker-emitted meta files (`_state.json`, `_run.json`, `_round.md`, `_prompt.md`, `_config.yaml`, `_notes.md`, and the rest) inside the round directory.
+Mercurius reads relative paths from the directory containing `mercurius.yaml`. Absolute paths also work. Each snapshot takes its source filename by default, so this round gets `design.md` and `Review Plan.md`. The reviewer's prompt includes the snapshot path and contents. The manifest keeps the original location.
+
+If two files share a filename, give one a different snapshot name, for example `{"path": "earlier/design.md", "name": "earlier design.md"}`. The same override works for filenames outside the [snapshot naming rules](mcp-tools.md#start_review_round), including those beginning with `_`.
 
 Real review rounds can take longer than the MCP client's timeout, so Mercurius runs the round in the background and returns immediately with a monitor command, which watches the round from a terminal:
 

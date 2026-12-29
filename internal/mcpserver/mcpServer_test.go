@@ -157,6 +157,60 @@ func TestBrokerErrorsBecomeToolErrors(t *testing.T) {
 	assertToolError(t, result, err, broker.CodeNotFound)
 }
 
+func TestRoundArtifactPathsAndNames(t *testing.T) {
+	ctx, client, configPath := newTestClientWith(t, fixedReviewer{raw: validReviewOutput()}, baseTestConfig)
+	sessionID, absolute := openTestSession(t, ctx, client)
+	project := filepath.Dir(configPath)
+	if err := os.Mkdir(filepath.Join(project, "docs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	relative := "docs/Review Plan.md"
+	source := filepath.Join(project, relative)
+	if err := os.WriteFile(source, []byte("plan"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start := func(artifacts ...map[string]string) *mcp.CallToolResult {
+		return callWireTool(t, ctx, client, "start_review_round", map[string]any{
+			"session_id": sessionID,
+			"artifacts":  artifacts,
+		})
+	}
+	plan := map[string]string{"path": relative}
+	design := map[string]string{"path": absolute}
+	reserved := writeArtifact(t, "_state.json", "metadata")
+	checkFailure := func(result *mcp.CallToolResult, reason, name, path string) {
+		t.Helper()
+		details := assertToolError(t, result, nil, broker.CodeUserError).Details
+		if details["reason"] != reason || details["name"] != name || details["path"] != path {
+			t.Fatalf("unexpected artifact error: %+v", details)
+		}
+	}
+	checkFailure(start(map[string]string{"path": reserved}), "invalid_name", "_state.json", reserved)
+	checkFailure(start(plan, map[string]string{"path": absolute, "name": "Review Plan.md"}), "duplicate_name", "Review Plan.md", absolute)
+	checkFailure(start(plan, map[string]string{"path": "missing.md"}), "unreadable_source", "missing.md", filepath.Join(project, "missing.md"))
+
+	started := start(plan, design, map[string]string{"path": reserved, "name": "round metadata"})
+	requireWireRound(t, started, 1)
+	round := collectRound(t, ctx, client, sessionID, 1)
+	want := []struct{ name, source, content string }{
+		{"Review Plan.md", source, "plan"},
+		{"design.md", absolute, "# design\n"},
+		{"round metadata", reserved, "metadata"},
+	}
+	if len(round.Manifest) != len(want) {
+		t.Fatalf("unexpected manifest: %+v", round.Manifest)
+	}
+	for i, entry := range round.Manifest {
+		snapshot := filepath.Join(filepath.Dir(round.LogPath), want[i].name)
+		if entry.Name != want[i].name || entry.SourcePath != want[i].source || entry.SnapshotPath != snapshot {
+			t.Fatalf("manifest entry %d = %+v, want %+v", i, entry, want[i])
+		}
+		if got := readFileContent(t, snapshot); got != want[i].content {
+			t.Fatalf("snapshot %q = %q", snapshot, got)
+		}
+	}
+}
+
 func TestArtifactNameValidationOnStartRound(t *testing.T) {
 	ctx, client := newTestClient(t)
 	artifactPath := writeArtifact(t, "design.md", "# design\n")
@@ -174,7 +228,10 @@ func TestArtifactNameValidationOnStartRound(t *testing.T) {
 		"dir/file",
 		".",
 		"..",
-		"bad name",
+		" leading",
+		"trailing ",
+		"bad\tname",
+		"_state.json",
 		"",
 		strings.Repeat("a", 65),
 	}

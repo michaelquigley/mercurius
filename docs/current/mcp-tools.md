@@ -57,7 +57,12 @@ Response includes `session_id`, `opened_at`, `max_findings`, and the `review_con
 
 ## `start_review_round`
 
-Starts one background review round and returns immediately. The request requires a nonempty `artifacts` array. Each entry requires a string `name` and an absolute `path`. Artifacts are scoped to the round.
+Starts one background review round and returns immediately. The request requires a nonempty `artifacts` array scoped to this round.
+
+- Each artifact requires a nonempty string `path` naming a readable file. A relative path starts at the directory containing the project config file. Absolute paths work as supplied.
+- The optional string `name` sets the snapshot filename. Omitting it uses the last component of `path`, including the extension. An explicit empty string is invalid.
+- Snapshot names must be unique within the round and contain 1 to 64 characters. Allowed characters are ASCII letters, digits, `.`, `_`, `-` and internal spaces. Names cannot begin with `_` or equal `.` or `..`. If the default name is invalid or already taken, supply a distinct valid `name`.
+- When reviewing instruction files, a name such as `agent-guide.md` keeps the snapshot from being loaded as [reviewer instructions](architecture.md#working-directory-and-project-context-files).
 
 The reviewer (from the user-level config, or the project's `reviewer_override`), `max_findings`, and calibration (`review_context`, `review_focus`, `settled_decisions`) are resolved at the start of this round, so edits between rounds take effect immediately with no session reopen. The round's `_run.json` records the reviewer with its `reviewer_source`, `max_findings`, and whether review context and focus were present. The calibration values themselves are in `_config.yaml`, the exact project config bytes the round read, and in the rendered `_prompt.md`, both in the round directory.
 
@@ -65,7 +70,8 @@ Everything is checked before the round is handed to its runner, and a failure le
 
 - a missing `mercurius.yaml`, or a config file that is mid-edit or unreadable, is a `user_error`; fix the file and start the round again. A missing user-level config is not an error when a reviewer is otherwise configured;
 - no reviewer configured anywhere is a `user_error` naming the user-level config path, where the `reviewer` block belongs;
-- a closed session is a `conflict`; artifact problems are a `user_error`;
+- a closed session is a `conflict`;
+- after argument validation, a rejected artifact returns `user_error` with the snapshot `name`, absolute source `path` and `reason` in `details`. The reason is `invalid_name`, `duplicate_name` (including collisions on the log filesystem) or `unreadable_source`. Other snapshot write failures return `internal_error` with `details.snapshot_path`.
 - another round running anywhere in the project, in this session or any other, is a `conflict`.
 
 The launch `conflict` names the running round in its `details`: `running_session_id`, `running_round_number`, `started_at`, `running_for`, `runner_pid` (once the runner has recorded it), `started_by_this_server` (whether the server answering started it), and the `monitor_command` for that session. If the lock's note cannot be read, `details` is empty. The running round is unaffected, and `collect_round` on its session returns it once it finishes. A new session does not get around the limit.
@@ -78,8 +84,8 @@ Request:
 {
   "session_id": "s_...",
   "artifacts": [
-    { "name": "design",     "path": "/abs/path/to/design.md" },
-    { "name": "work-order", "path": "/abs/path/to/work-order.md" }
+    { "path": "docs/design.md" },
+    { "path": "/abs/path/to/design.md", "name": "previous design.md" }
   ]
 }
 ```

@@ -1,6 +1,7 @@
 ---
 title: keep the live artifact path out of the reviewer prompt
-state: inbox
+state: evaluating
+since: 2026-12-29
 created: 2026-12-27
 tags: [defect]
 log:

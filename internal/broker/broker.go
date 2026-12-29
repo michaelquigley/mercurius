@@ -23,7 +23,7 @@ import (
 	"github.com/michaelquigley/mercurius/internal/store"
 )
 
-var safeArtifactName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+var safeArtifactName = regexp.MustCompile(`^[A-Za-z0-9._ -]+$`)
 
 // Broker serves the six session operations over the session directory. it holds
 // no session state between calls: each operation resolves the configuration,
@@ -107,9 +107,9 @@ func (b *Broker) StartReviewRound(ctx context.Context, req StartRoundRequest) (S
 	if session.State == store.SessionClosed {
 		return StartReviewRoundResponse{}, brokerError(CodeConflict, "session is closed", nil, map[string]any{"session_id": req.SessionID})
 	}
-	artifacts, err := validateArtifacts(req.Artifacts)
+	artifacts, err := resolveArtifacts(resolved.Project.ConfigPath, req.Artifacts)
 	if err != nil {
-		return StartReviewRoundResponse{}, brokerError(CodeUserError, "invalid artifacts", err, nil)
+		return StartReviewRoundResponse{}, err
 	}
 	if b.options.Launcher == nil {
 		return StartReviewRoundResponse{}, brokerError(CodeInternalError, "no round launcher configured", nil, nil)
@@ -189,7 +189,7 @@ func (b *Broker) prepareRound(roundDir string, sessionID string, roundNumber int
 	}
 	manifest, promptArtifacts, err := snapshotArtifacts(roundDir, artifacts)
 	if err != nil {
-		return brokerError(CodeUserError, "snapshot artifacts", err, nil)
+		return err
 	}
 
 	project := resolved.Project
@@ -854,26 +854,35 @@ func newSessionID() (string, error) {
 	return b.String(), nil
 }
 
-func validateArtifacts(artifacts []Artifact) ([]Artifact, error) {
+func resolveArtifacts(configPath string, artifacts []Artifact) ([]Artifact, error) {
 	if len(artifacts) == 0 {
-		return nil, errors.New("artifact list is empty")
+		return nil, brokerError(CodeUserError, "invalid artifacts", errors.New("artifact list is empty"), nil)
 	}
+	projectDir, _ := filepath.Split(configPath)
 	seen := map[string]struct{}{}
 	validated := make([]Artifact, 0, len(artifacts))
 	for _, artifact := range artifacts {
+		if artifact.Path == "" {
+			return nil, artifactError(artifact, "unreadable_source", errors.New("artifact path is empty"))
+		}
+		if !filepath.IsAbs(artifact.Path) {
+			// split keeps the separator. join would collapse 'link/..'
+			// before the filesystem follows a symlink at 'link'.
+			artifact.Path = projectDir + artifact.Path
+		}
+		if artifact.Name == "" {
+			artifact.Name = filepath.Base(artifact.Path)
+		}
 		if err := validateArtifactName(artifact.Name); err != nil {
-			return nil, err
+			return nil, artifactError(artifact, "invalid_name", fmt.Errorf("%w. a different snapshot filename can be supplied as 'name'", err))
 		}
 		if _, ok := seen[artifact.Name]; ok {
-			return nil, fmt.Errorf("duplicate artifact name '%s'", artifact.Name)
+			return nil, duplicateArtifactName(artifact)
 		}
 		seen[artifact.Name] = struct{}{}
 
-		if !filepath.IsAbs(artifact.Path) {
-			return nil, fmt.Errorf("artifact '%s' path is not absolute", artifact.Name)
-		}
-		if _, err := os.ReadFile(artifact.Path); err != nil {
-			return nil, fmt.Errorf("artifact '%s' is not readable: %w", artifact.Name, err)
+		if _, err := readArtifact(artifact); err != nil {
+			return nil, err
 		}
 		validated = append(validated, artifact)
 	}
@@ -890,23 +899,54 @@ func validateArtifactName(name string) error {
 	if strings.HasPrefix(name, "_") {
 		return fmt.Errorf("artifact name '%s' cannot begin with '_' (reserved for broker meta files in the round directory)", name)
 	}
-	if !safeArtifactName.MatchString(name) {
-		return fmt.Errorf("artifact name '%s' is unsafe", name)
+	if strings.TrimSpace(name) != name || !safeArtifactName.MatchString(name) {
+		return fmt.Errorf("artifact name '%s' may contain only ascii letters, digits, '.', '_', '-' and internal spaces", name)
 	}
 	return nil
+}
+
+func artifactError(artifact Artifact, reason string, err error) error {
+	return brokerError(CodeUserError, "invalid artifacts", err, map[string]any{
+		"reason": reason, "name": artifact.Name, "path": artifact.Path,
+	})
+}
+
+func duplicateArtifactName(artifact Artifact) error {
+	return artifactError(artifact, "duplicate_name", fmt.Errorf("duplicate artifact name '%s'. each snapshot needs a unique 'name'", artifact.Name))
+}
+
+func readArtifact(artifact Artifact) ([]byte, error) {
+	content, err := os.ReadFile(artifact.Path)
+	if err != nil {
+		return nil, artifactError(artifact, "unreadable_source", fmt.Errorf("artifact '%s' is not readable: %w", artifact.Name, err))
+	}
+	return content, nil
+}
+
+// two distinct names can refer to the same file on the log volume.
+func writeSnapshot(path string, content []byte) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(content)
+	return errors.Join(err, file.Close())
 }
 
 func snapshotArtifacts(roundDir string, artifacts []Artifact) ([]store.ManifestEntry, []prompt.Artifact, error) {
 	var manifest []store.ManifestEntry
 	var promptArtifacts []prompt.Artifact
 	for _, artifact := range artifacts {
-		content, err := os.ReadFile(artifact.Path)
+		content, err := readArtifact(artifact)
 		if err != nil {
 			return nil, nil, err
 		}
 		snapshotPath := filepath.Join(roundDir, artifact.Name)
-		if err := os.WriteFile(snapshotPath, content, 0o600); err != nil {
-			return nil, nil, err
+		if err := writeSnapshot(snapshotPath, content); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return nil, nil, duplicateArtifactName(artifact)
+			}
+			return nil, nil, brokerError(CodeInternalError, "write artifact snapshot", err, map[string]any{"snapshot_path": snapshotPath})
 		}
 		hash := sha256.Sum256(content)
 		hashText := "sha256:" + hex.EncodeToString(hash[:])
@@ -919,7 +959,6 @@ func snapshotArtifacts(roundDir string, artifacts []Artifact) ([]store.ManifestE
 		})
 		promptArtifacts = append(promptArtifacts, prompt.Artifact{
 			Name:         artifact.Name,
-			SourcePath:   artifact.Path,
 			SnapshotPath: snapshotPath,
 			Hash:         hashText,
 			Content:      content,

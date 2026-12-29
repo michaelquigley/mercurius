@@ -120,6 +120,7 @@ Mercurius does not delete session directories, failed rounds included. They are 
 
 Hazards the current design leaves open on purpose:
 
+- **A snapshot can double as reviewer instructions.** A reviewer that loads `AGENTS.md` or `CLAUDE.md` from its working directory may pick up a snapshot by that name. Override the snapshot name when reviewing an instruction file. See [reviewer context](architecture.md#working-directory-and-project-context-files).
 - **A close and a start can cross.** `close_session` checks that no round is running and then writes `closed`, without holding the runner lock. A `start_review_round` on the same session from another process in that gap produces a round in a closed session, which the synopsis already written will not list. It takes two agents acting on one session in the same instant.
 - **A reviewer's own children can outlive it.** The timeout kills the reviewer's whole process group. Two other paths do not: when the runner dies, the parent-death signal reaches the reviewer and not the processes it started; and when the reviewer exits on its own leaving a child behind, the wait delay closes the output pipes and moves on without killing anything.
 - **A harness that kills by control group still kills the runner.** The runner's own session and process group escape a group kill and a hangup aimed at the server. They do not escape a cgroup being torn down, as a service manager does when it stops a unit.

@@ -55,7 +55,7 @@ Configuration is per round. The reviewer (from the user-level config, or the pro
 
 1. Resolve `mercurius.yaml` and the user-level config. A missing or unparseable project file, a `reviewer` block in it, an invalid user-level file, or no reviewer in either is a `user_error`.
 2. Check the session id, read `session.json`, and refuse a closed session.
-3. Validate the artifacts.
+3. Resolve relative artifact paths against the project config directory and fill in omitted snapshot names from the source filenames. Check the resulting names for validity and uniqueness, and check that the files are readable.
 4. Take the project's runner lock. If it is held, refuse with `conflict` naming the running round.
 5. If the round named in the lock file's note is still marked running, record it failed with reason `runner_lost`.
 6. Remove any round directory in this session with no `_state.json` (a leftover from a server that died while preparing it), and number the new round one more than the highest round directory left.
@@ -138,7 +138,7 @@ The current prompt always includes these sections in order:
 - Finding budget.
 - Output instruction and JSON schema.
 
-Artifact contents are inlined inside dynamic backtick fences so markdown artifacts containing code fences do not corrupt the prompt.
+Each artifact block gives the snapshot name, snapshot path, hash and contents. Mercurius keeps the absolute source path in the manifest for `collect_round` and the round log and leaves it out of the prompt block. Artifact contents are inlined inside dynamic backtick fences so markdown artifacts containing code fences do not corrupt the prompt.
 
 The assembled prompt is written to `<session_dir>/round-NN/_prompt.md` when the round is prepared, and the runner reads it back from there, so the prompt the reviewer received and the prompt on disk are the same bytes. The leading underscore reserves a namespace for broker-emitted meta files inside the round directory; artifact names cannot begin with `_`. The round log frontmatter includes a `prompt_path` field pointing at this file.
 
@@ -171,7 +171,7 @@ The human documents have machine twins. `_review.json` stores the decoded review
 
 A round exists once its `_state.json` exists. A round directory without one is a leftover from a server that died while preparing it; it is not listed, and the next `start_review_round` in that session removes it.
 
-`_config.yaml` is the exact `mercurius.yaml` bytes this round ran with, captured beside the rendered prompt so the round's input and output sit together: a guard present in `_config.yaml` but absent from `_prompt.md` (rendered empty) stays diagnosable after the fact. Because they record the raw config and the resolved reviewer, `_config.yaml` and `_run.json` can contain a `binary_path`, `model`, or `extra_args`; the `.mercurius/` tree is local and gitignored, so treat it accordingly. Other files in the round directory are the snapshotted artifacts under their declared names.
+`_config.yaml` is the exact `mercurius.yaml` bytes this round ran with, captured beside the rendered prompt so the round's input and output sit together: a guard present in `_config.yaml` but absent from `_prompt.md` (rendered empty) stays diagnosable after the fact. Because they record the raw config and the resolved reviewer, `_config.yaml` and `_run.json` can contain a `binary_path`, `model`, or `extra_args`; the `.mercurius/` tree is local and gitignored, so treat it accordingly. Other files in the round directory are the snapshotted artifacts under their resolved names.
 
 Session and round JSON files are written with sorted keys through a temporary file renamed over the target. The reviewer timeout is a duration string such as `20m0s`. Empty reviewer `extra_args` are written as `[]`, `outlived_server` is always a boolean, empty stored error `details` are written as `{}`, and a decision with no note has `"note": ""`.
 
@@ -245,4 +245,6 @@ Every reviewer runs with its working directory set to the round's snapshot direc
 - `codex` and `claude` discover and load the project's agent context files (`AGENTS.md` for codex; `CLAUDE.md` for claude, which falls back to `AGENTS.md` when no `CLAUDE.md` is present) by walking up from the working directory, so a review carries whatever instructions those files hold. Codex runs with an isolated `CODEX_HOME`, and claude is not run with `--bare` (so it uses the operator's login); neither suppresses context-file discovery.
 - `pi` is run with `--no-context-files`, so it does not load `AGENTS.md`/`CLAUDE.md` and reviews the artifacts on their own merits.
 
-This is a deliberate, tunable difference rather than a guarantee of identical context across reviewers. The artifact content itself is always inlined into the prompt, so context-file discovery only adds the project's own agent instructions, not the artifacts. An operator who wants codex/claude to review without that surrounding context can suppress it per reviewer (for example, run claude with `--bare` plus `ANTHROPIC_API_KEY` via `extra_args`).
+A reviewer can discover an instruction file in the round directory itself. For example, a snapshot named `AGENTS.md` can be read as instructions as well as being inlined for review. Give the snapshot a neutral name such as `agent-guide.md` to avoid that extra reading. Project instructions higher in the directory tree can still apply.
+
+For Claude, an operator who wants to suppress surrounding project context can add `--bare` to the reviewer's `extra_args` and set `ANTHROPIC_API_KEY` in the environment that launches Mercurius. Keep credentials out of `extra_args`, which the round records.

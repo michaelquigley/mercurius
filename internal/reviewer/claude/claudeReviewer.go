@@ -102,8 +102,8 @@ func (r *Reviewer) args(schema json.RawMessage) []string {
 		args = append(args, "--model", r.options.Model)
 	}
 	// note: --bare is intentionally not set, so claude inherits the operator's
-	// logged-in credentials. operators who want api-key-only auth can pass --bare
-	// (and set ANTHROPIC_API_KEY) through extra_args.
+	// logged-in credentials. operators can pass --bare through extra_args
+	// and set ANTHROPIC_API_KEY in the environment.
 	args = append(args, r.options.ExtraArgs...)
 	return args
 }

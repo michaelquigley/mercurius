@@ -18,9 +18,18 @@ func startRoundInputSchema() *jsonschema.Schema {
 			Type:     "array",
 			MinItems: jsonschema.Ptr(1),
 			Items: objectSchema(map[string]*jsonschema.Schema{
-				"name": {Type: "string"},
-				"path": {Type: "string"},
-			}, "name", "path"),
+				"path": {
+					Type:        "string",
+					MinLength:   jsonschema.Ptr(1),
+					Description: "readable file, absolute or relative to the directory containing mercurius.yaml.",
+				},
+				"name": {
+					Type:        "string",
+					MinLength:   jsonschema.Ptr(1),
+					MaxLength:   jsonschema.Ptr(64),
+					Description: "optional snapshot filename, defaults to the source filename. unique within the round. ascii letters, digits, '.', '_', '-' and internal spaces only. cannot start with '_' or equal '.' or '..'.",
+				},
+			}, "path"),
 		},
 	}, "session_id", "artifacts")
 }

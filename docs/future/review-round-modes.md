@@ -9,11 +9,13 @@ A round can be thought of as parameterized on two axes:
 - **What it compares against** — the current artifacts (standard), an earlier version of them (diff/drift), the artifacts' declared scope or the real code surface (completeness), or the artifacts with guards suppressed (the fresh-reader round, below).
 - **What posture it takes** — find real problems in what is there (conservative, the standard reviewer), or find what is absent or has shifted (expansive).
 
-The discipline is the same across all of them: earn each mode on real arcs before building it. The standard, diff/drift, completeness, and fresh-reader rounds are four members of one family that differ only by comparison-target and posture; the worthwhile design, once two or three are concrete, is the *mode* concept itself rather than each mode bolted on as a one-off. Panel mode (below) is orthogonal — it varies the *number* of reviewers, not the question asked, so it composes with any of the others.
+Try each idea on real reviews before building it. A panel could repeat any one of these reviews independently or give different questions to different readers.
 
 ## Panel Mode
 
-The [quorums item](quorums/index.md) explores giving several reviewers the same snapshot. This sketch predates the move to one reviewer configured per installation. Today `open_session` takes no arguments and the broker resolves the reviewer anew for each round.
+The [independent review passes](quorums/index.md) proposal aims to find issues a single pass misses. Several fresh readers could work from the same brief, even with the same model. Another possibility is to pair a general review with focused passes, such as tracing the lifecycle of each object in a completeness review.
+
+This sketch predates the move to one reviewer configured per installation. Today `open_session` takes no arguments and the broker resolves the reviewer anew for each round. The project's `review_focus` applies to the whole round.
 
 Expected shape:
 
@@ -21,16 +23,17 @@ Expected shape:
 - Broker dispatches reviewers in parallel.
 - Each reviewer returns an independent output matching the review schema.
 - `collect_round.reviewers` contains all reviewer outputs distinctly.
-- Round logs contain one reviewer subsection per reviewer.
+- Round logs identify each pass, its focus and its reviewer.
 - Mercurius does not merge findings automatically. The design agent and human make the judgment call.
 
-Main reason to add this: cross-reviewer disagreement is useful signal for high-stakes work. Findings that multiple reviewers independently raise are likely blockers. Findings raised by one reviewer only may be judgment calls or advisory notes.
+When reviewers divide up the questions, only one may have looked for a particular failure. Agreement counts would tell the caller little about its severity.
 
 Open design questions:
 
 - How to budget findings across reviewers.
+- How to present overlapping findings concisely while keeping each pass's evidence and finding references available.
 - What the caller receives if only some reviewers finish successfully.
-- Where the operator chooses a panel and when that choice takes effect.
+- How the caller supplies the agreed objectives for a round and how each relates to the project's `review_focus`.
 - Whether mixed model families are worth the added cost.
 
 ## Diff / Drift Rounds

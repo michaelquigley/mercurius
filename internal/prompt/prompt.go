@@ -12,7 +12,6 @@ import (
 // Artifact is a snapshotted artifact rendered into the review prompt.
 type Artifact struct {
 	Name         string
-	SourcePath   string
 	SnapshotPath string
 	Hash         string
 	Content      []byte
@@ -155,7 +154,6 @@ func writeArtifact(b *strings.Builder, artifact Artifact) {
 	fence := dynamicFence(artifact.Content)
 	b.WriteString(fmt.Sprintf("### %s\n\n", artifact.Name))
 	b.WriteString(fmt.Sprintf("Snapshot path: %s\n", artifact.SnapshotPath))
-	b.WriteString(fmt.Sprintf("Source path: %s\n", artifact.SourcePath))
 	b.WriteString(fmt.Sprintf("SHA-256: %s\n\n", artifact.Hash))
 	b.WriteString(fence)
 	b.WriteString("\n")

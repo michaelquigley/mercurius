@@ -115,7 +115,7 @@ Tools exposed:
 - `close_session`
 - `session_status`
 
-Manual smoke path: connect an MCP client, call `open_session` (no artifacts at this stage), call `start_review_round` with absolute artifact paths for the design/work-order files you want reviewed, monitor it with:
+To try a review, connect an MCP client, call `open_session`, then call [`start_review_round`](docs/current/mcp-tools.md#start_review_round) with the session id and an artifact such as `{"path": "docs/design.md"}`. Paths can be absolute or relative to the directory containing `mercurius.yaml`. Monitor the round with the returned command.
 
 ```sh
 mercurius monitor --config /absolute/path/to/mercurius.yaml --session <session_id> --wait

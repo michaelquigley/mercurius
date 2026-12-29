@@ -6,14 +6,18 @@
         "additionalProperties": false,
         "properties": {
           "name": {
+            "description": "optional snapshot filename, defaults to the source filename. unique within the round. ascii letters, digits, '.', '_', '-' and internal spaces only. cannot start with '_' or equal '.' or '..'.",
+            "maxLength": 64,
+            "minLength": 1,
             "type": "string"
           },
           "path": {
+            "description": "readable file, absolute or relative to the directory containing mercurius.yaml.",
+            "minLength": 1,
             "type": "string"
           }
         },
         "required": [
-          "name",
           "path"
         ],
         "type": "object"

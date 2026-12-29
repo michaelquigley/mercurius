@@ -2,7 +2,7 @@
 
 The standard round asks whether the artifacts are ready to build. Every deferred mode in `review-round-modes.md` asks a variant of that question of the *artifacts* — the current text, an earlier version, the declared scope, the artifacts with guards dropped. A fidelity gate asks the one question none of them can, because it lives on the other side of the handoff: did the build honor the plan? It compares the implementation against the work order that specified it, and surfaces where the code drifted from the design — or where the design was silent and the implementer had to invent.
 
-Nothing here is implemented. This is a deferred mode and a deferred extension of what mercurius reviews; the standard round on design artifacts is the only thing that exists today.
+Nothing here is implemented. This earlier sketch explores making the comparison a gate. The [roadmap item](implementation-divergence-review/index.md) now explores the value of an optional independent review, including how much of the implementation history the reviewer should see.
 
 ## Why it is a different question
 
@@ -26,7 +26,7 @@ The class of miss this targets is the one that survives the entire pipeline — 
 
 The instinct is to call this a retrospective — review the implementation against the plan once the work is done, and learn for next time. That framing loses most of the value. A post-mortem is run after the outcome is fixed; its only product is notes. A fidelity gate runs while the outcome can still change: *does this diff realize the plan, and if it drifted, fix it before it merges.* The per-implementation protection is the main event. The cross-project learning — were the escalations forced or avoidable — is a byproduct harvested from the gate's records, not its reason for existing.
 
-We could try the [implementation divergence review](implementation-divergence-review/index.md) by hand on a single stage. The design, plan and stage files stay with a roadmap item through evaluation. The reason to compare them with the diff early is that the change is still easy to correct. The same documents are available later if a problem first shows up in use.
+We could try the comparison by hand on a single stage. The design, plan and stage files stay with a roadmap item through evaluation. The reason to compare them with the diff early is that the change is still easy to correct. The same documents are available later if a problem first shows up in use.
 
 ## The anchor
 
@@ -80,6 +80,6 @@ The gate runs on the same harness as every other mode — a fresh ephemeral revi
 ## Related
 
 - `review-round-modes.md` — the round-mode family this is a member of; the diff/drift and completeness modes are its nearest siblings, and the self-audit/diff-round progression continues here.
-- `settled-decisions-followups.md` — the guards a fidelity round would inherit to suppress intentional divergences the operator already accepted.
+- `settled-decisions-followups.md` — project guards may themselves reveal which departures the operator accepted. Whether to include them in a first pass is open.
 - `web-monitor-and-trajectory.md` — where reading the calibration signal across many gated arcs would eventually attach.
 - `docs/current/` (architecture, reviewer-output) — the harness and schema a fidelity round reuses unchanged.

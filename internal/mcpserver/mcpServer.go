@@ -17,7 +17,7 @@ const Version = "v0.0.0-dev"
 type EmptyInput struct{}
 
 type ArtifactInput struct {
-	Name string `dd:",+required"`
+	Name string
 	Path string `dd:",+required"`
 }
 
@@ -260,7 +260,7 @@ func RegisterTools(server *mcp.Server, b *broker.Broker) error {
 
 	if err := register(server, tool[StartRoundInput, StartReviewRoundOutput]{
 		name:        "start_review_round",
-		description: "start one review round in the background and return immediately. artifacts are required, take absolute paths, and are scoped to this round only; nothing carries over between rounds in the same session. review_context, review_focus, settled_decisions, max_findings, and the reviewer are resolved from configuration at the start of this round and recorded on it; reviewer.source says where the reviewer came from ('user config' or 'project override'). if mercurius.yaml is missing, a config file is mid-edit or broken, or no reviewer is configured, this errors with code 'user_error' and nothing is started; fix the configuration and call again. a missing user-level config is not an error when a reviewer is otherwise configured. one round runs at a time per log destination: while another round is running, in this session or any other, this errors with code 'conflict'. when the running round can be identified, the error details name its session and round and give its monitor_command; opening a new session does not get around the limit. a failed round keeps its number, so a retry is the next round. the returned monitor_command is a CLI command that watches the round; the round runs in its own process and may outlive the MCP client timeout.",
+		description: "start one review round in the background and return immediately. each artifact requires a path, absolute or relative to the directory containing mercurius.yaml. its optional name defaults to the filename and must be unique within the round. nothing carries over between rounds in the same session. review_context, review_focus, settled_decisions, max_findings, and the reviewer are resolved from configuration at the start of this round and recorded on it; reviewer.source says where the reviewer came from ('user config' or 'project override'). if mercurius.yaml is missing, a config file is mid-edit or broken, or no reviewer is configured, this errors with code 'user_error' and nothing is started; fix the configuration and call again. a missing user-level config is not an error when a reviewer is otherwise configured. one round runs at a time per log destination: while another round is running, in this session or any other, this errors with code 'conflict'. when the running round can be identified, the error details name its session and round and give its monitor_command; opening a new session does not get around the limit. a failed round keeps its number, so a retry is the next round. the returned monitor_command is a CLI command that watches the round; the round runs in its own process and may outlive the MCP client timeout.",
 		input:       startRoundInputSchema(),
 		run: func(ctx context.Context, input StartRoundInput) (StartReviewRoundOutput, error) {
 			response, err := b.StartReviewRound(ctx, broker.StartRoundRequest{

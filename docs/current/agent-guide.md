@@ -17,7 +17,8 @@ A session groups rounds. Each round is single-shot: a fresh reviewer reads that 
 
 ## Running a round
 
-- Artifact paths are absolute. Names become snapshot filenames: 1 to 64 characters from letters, digits, `.`, `_`, and `-`, unique within the round, not beginning with `_`, and not `.` or `..`.
+- An artifact can be just `{"path": "docs/Review Plan.md"}`. Paths are absolute or relative to the directory containing `mercurius.yaml`.
+- The snapshot name defaults to the filename, including any extension. Supply `name` to resolve a duplicate or override an invalid filename. Names must be unique in the round and contain 1 to 64 ASCII letters, digits, periods, underscores, hyphens or internal spaces. The names `.`, `..` and names starting with `_` are reserved.
 - The round runs in its own process and survives a server restart. `collect_round` answers `conflict` while it runs, and `monitor_command` watches it from a terminal.
 - One round runs at a time per log destination. A second launch answers `conflict`. When the running round can be identified, `details` names its session and round, and `collect_round` on that session returns it once it finishes. A new session does not get around the limit.
 - A failed round keeps its number and stays on disk. A retry is the next round.
