@@ -94,7 +94,7 @@ func TestSessionLifecycleAcrossBrokers(t *testing.T) {
 	if !strings.Contains(req.Prompt, "Snapshot path: "+req.Artifacts[0].Path) || strings.Contains(req.Prompt, design) {
 		t.Fatal("the artifact block should give the reviewer only the snapshot path")
 	}
-	assertRoundLogStructure(t, filepath.Join(round1Dir, store.RoundLogFileName), open.SessionID, 1, []string{"design"}, []string{"dummy"})
+	assertRoundLogStructure(t, filepath.Join(round1Dir, store.RoundLogFileName), open.SessionID, 1, "needs_changes", []string{"design"}, []string{"dummy"})
 
 	if _, err := h.broker().RecordRoundNotes(ctx, RecordRoundNotesRequest{
 		SessionID:   open.SessionID,
@@ -627,20 +627,53 @@ func TestFailedRoundStaysOnDisk(t *testing.T) {
 func TestMaxFindingsFailsRoundAndKeepsRaw(t *testing.T) {
 	ctx := context.Background()
 	raw := reviewOutputWithRefs()
-	h := newHarness(t, newScriptedReviewer(scriptedResponse{raw: raw}), baseConfig+"max_findings: 1\n")
+	r := newBlockingReviewer(raw)
+	h := newHarness(t, r, baseConfig+"max_findings: 1\n")
+	t.Cleanup(r.release)
 	open, err := h.broker().OpenSession(ctx, OpenSessionRequest{})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	_, err = h.startAndCollect(open.SessionID, []Artifact{{Name: "design", Path: writeArtifactFile(t, "content")}})
+	started, err := h.broker().StartReviewRound(ctx, StartRoundRequest{
+		SessionID: open.SessionID,
+		Artifacts: []Artifact{{Name: "design", Path: writeArtifactFile(t, "content")}},
+	})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	waitStarted(t, r)
+
+	// each array fits the limit but their sum exceeds it. block just the
+	// pending log so an early write would mask the finding count error.
+	roundDir := filepath.Dir(started.StatusPath)
+	pendingLog := filepath.Join(roundDir, store.RoundLogFileName+".pending")
+	if err := os.Mkdir(pendingLog, 0o700); err != nil {
+		t.Fatalf("block pending log: %v", err)
+	}
+	r.release()
+	h.launcher.Wait()
+
+	_, err = h.broker().CollectRound(ctx, CollectRoundRequest{SessionID: open.SessionID, RoundNumber: started.RoundNumber})
 	assertBrokerCode(t, err, CodeReviewerFailed)
-	var be *Error
-	errors.As(err, &be)
-	if be.Message != "reviewer output exceeded max findings" || be.Details["findings"] != json.Number("2") {
+	be := ErrorInfoFrom(err)
+	if be.Message != "reviewer output exceeded max findings" || be.Details["findings"] != json.Number("2") ||
+		be.Details["max_findings"] != json.Number("1") || be.Details["concerns"] != json.Number("1") || be.Details["questions"] != json.Number("1") {
 		t.Fatalf("failure = %+v", be)
 	}
-	if got := readFile(t, filepath.Join(store.RoundDir(open.SessionDir, 1), store.RawFileName)); got != string(raw) {
+	rawPath := filepath.Join(roundDir, store.RawFileName)
+	if be.Details["raw_path"] != rawPath {
+		t.Fatalf("raw_path = %v, want %q", be.Details["raw_path"], rawPath)
+	}
+	if got := readFile(t, rawPath); got != string(raw) {
 		t.Fatalf("_raw.txt = %q", got)
+	}
+	if info, err := os.Stat(pendingLog); err != nil || !info.IsDir() {
+		t.Fatalf("pending log directory changed: info=%v err=%v", info, err)
+	}
+	for _, name := range []string{store.RoundLogFileName, store.ReviewFileName} {
+		if _, err := os.Stat(filepath.Join(roundDir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("failed review published '%s', stat error = %v", name, err)
+		}
 	}
 }
 
@@ -1702,7 +1735,7 @@ func assertSnapshot(t *testing.T, manifest ArtifactManifestEntry, want string) {
 	}
 }
 
-func assertRoundLogStructure(t *testing.T, path string, sessionID string, roundNumber int, artifactNames []string, reviewerNames []string) {
+func assertRoundLogStructure(t *testing.T, path string, sessionID string, roundNumber int, verdict string, artifactNames []string, reviewerNames []string) {
 	t.Helper()
 	content := readFile(t, path)
 	parts := strings.SplitN(content, "---\n", 3)
@@ -1715,6 +1748,9 @@ func assertRoundLogStructure(t *testing.T, path string, sessionID string, roundN
 	}
 	if frontmatter["round_number"] != strconv.Itoa(roundNumber) {
 		t.Fatalf("frontmatter round_number = %q, want %d", frontmatter["round_number"], roundNumber)
+	}
+	if frontmatter["verdict"] != verdict {
+		t.Fatalf("frontmatter verdict = %q, want %q", frontmatter["verdict"], verdict)
 	}
 	if frontmatter["prompt_path"] != store.PromptFileName {
 		t.Fatalf("frontmatter prompt_path = %q", frontmatter["prompt_path"])

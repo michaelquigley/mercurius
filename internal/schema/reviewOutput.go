@@ -91,35 +91,19 @@ func ReviewOutputSchemaWithMaxFindings(maxFindings int) json.RawMessage {
 
 // ValidateReviewOutput validates raw reviewer output against the canonical schema.
 func ValidateReviewOutput(raw json.RawMessage) error {
-	_, err := validateReviewOutputSchema(raw)
-	return err
-}
-
-// ReviewVerdict validates the JSON schema and returns the verdict for staging
-// the round log. the strict decode and cross-field checks still have to pass
-// before the log is published.
-func ReviewVerdict(raw json.RawMessage) (string, error) {
-	value, err := validateReviewOutputSchema(raw)
-	if err != nil {
-		return "", err
-	}
-	return value.(map[string]any)["verdict"].(string), nil
-}
-
-func validateReviewOutputSchema(raw json.RawMessage) (any, error) {
 	compiled, err := reviewOutputSchema()
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
-		return nil, fmt.Errorf("invalid review output json: %w", err)
+		return fmt.Errorf("invalid review output json: %w", err)
 	}
 	if err := compiled.Validate(inst); err != nil {
-		return nil, fmt.Errorf("review output schema violation: %w", err)
+		return fmt.Errorf("review output schema violation: %w", err)
 	}
-	return inst, nil
+	return nil
 }
 
 // ParseReviewOutput validates and strictly binds raw reviewer output.

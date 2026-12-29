@@ -10,6 +10,8 @@ FIX: The reviewer prompt now points to the snapshot alone, so it no longer direc
 
 FIX: Mercurius refuses snapshot names that collide on the log filesystem, including case variants on case-insensitive volumes. Artifact errors from the broker now identify the name, path and reason in `details`. Other failures writing a snapshot return `internal_error` with `details.snapshot_path`.
 
+FIX: `collect_round` now reports `reviewer_failed` for invalid reviewer output even when the round log cannot be written. Mercurius finishes validation before starting the log, so a write error can no longer hide the finding counts when a review exceeds `max_findings`.
+
 ## v0.3.0
 
 CHANGE: **Tool results no longer tell the calling agent what to do next.** `next_action` is gone from the `start_review_round`, `collect_round`, and `record_round_notes` results and from the `details` of a launch `conflict`, and `triage.guidance` is gone from `collect_round`. A client that requires any of these fields breaks. The facts stay: state, reviewer and source, `monitor_command`, the running round's details, and the structured triage. A launch refused while the lock's note cannot be read now has empty `details`. How to present findings, when to pause, and whether to run another round are for the agent and its operator. Existing sessions, logs, notes, and synopses need no migration.

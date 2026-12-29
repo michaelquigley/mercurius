@@ -169,32 +169,9 @@ func (r *round) execute(build ReviewerFactory) error {
 		return r.fail(store.CodeReviewerFailed, message, reviewErr, details)
 	}
 
-	verdict, err := schema.ReviewVerdict(resp.Raw)
-	if err != nil {
+	if err := schema.ValidateReviewOutput(resp.Raw); err != nil {
 		return r.failInvalidReview(resp.Raw, err)
 	}
-
-	// stage the markdown from the original bytes. its final path is published
-	// only after strict decoding, cross-field validation, and the finding limit.
-	logPath := filepath.Join(r.dir, store.RoundLogFileName)
-	pendingLog := logPath + ".pending"
-	defer func() { _ = os.Remove(pendingLog) }()
-	if err := roundlog.WriteInitial(pendingLog, roundlog.Entry{
-		SessionID:   run.SessionID,
-		RoundNumber: run.RoundNumber,
-		OpenedAt:    run.OpenedAt,
-		Verdict:     verdict,
-		PromptPath:  store.PromptFileName,
-		Manifest:    roundlogManifest(run.Manifest),
-		Reviewers: []roundlog.ReviewerOutput{{
-			Name:       run.Reviewer.Name,
-			Raw:        resp.Raw,
-			UsageNotes: resp.UsageNotes,
-		}},
-	}); err != nil {
-		return r.fail(store.CodeInternalError, "write round log", err, map[string]any{"log_path": logPath})
-	}
-
 	raw, err := dd.DecodeStrictJSON(resp.Raw)
 	if err != nil {
 		return r.failInvalidReview(resp.Raw, fmt.Errorf("parse review output: %w", err))
@@ -213,6 +190,27 @@ func (r *round) execute(build ReviewerFactory) error {
 		}
 		r.keepRaw(resp.Raw, details)
 		return r.fail(store.CodeReviewerFailed, "reviewer output exceeded max findings", err, details)
+	}
+
+	// stage only validated reviews. the original bytes preserve the reviewer's
+	// key order in the log, which is published after _review.json.
+	logPath := filepath.Join(r.dir, store.RoundLogFileName)
+	pendingLog := logPath + ".pending"
+	defer func() { _ = os.Remove(pendingLog) }()
+	if err := roundlog.WriteInitial(pendingLog, roundlog.Entry{
+		SessionID:   run.SessionID,
+		RoundNumber: run.RoundNumber,
+		OpenedAt:    run.OpenedAt,
+		Verdict:     output.Verdict,
+		PromptPath:  store.PromptFileName,
+		Manifest:    roundlogManifest(run.Manifest),
+		Reviewers: []roundlog.ReviewerOutput{{
+			Name:       run.Reviewer.Name,
+			Raw:        resp.Raw,
+			UsageNotes: resp.UsageNotes,
+		}},
+	}); err != nil {
+		return r.fail(store.CodeInternalError, "write round log", err, map[string]any{"log_path": logPath})
 	}
 
 	results := []store.ReviewerResult{{

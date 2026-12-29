@@ -64,10 +64,10 @@ Configuration is per round. The reviewer (from the user-level config, or the pro
 9. Write `_state.json` as `running`. The round exists from this moment.
 10. Start the runner process, passing it the lock, close the server's own copy of the lock, and return.
 
-The runner reads `_run.json` and `_prompt.md`, builds the recorded reviewer, and dispatches it under the round timeout. It validates the reviewer's bytes against the JSON Schema and writes a pending markdown log from those bytes. It then strictly decodes the review once, rejecting duplicate keys, and checks finding IDs, readiness consistency, and the finding limit before publishing the outcome:
+The runner reads `_run.json` and `_prompt.md`, builds the recorded reviewer, and dispatches it under the round timeout. It validates the response against the JSON Schema, strictly decodes it once to reject duplicate keys, and binds the review. It checks finding IDs, readiness consistency and the combined finding limit before touching the round log.
 
-- on success, it writes the decoded object to `_review.json`, renames the pending log to `_round.md`, then writes `_state.json` as `completed`;
-- on failure, whatever the reviewer produced to `_raw.txt`, then `_state.json` as `failed` with the stored error.
+- If the reviewer fails or the response fails validation, the runner tries to save any output in `_raw.txt` and records `reviewer_failed` in `_state.json`.
+- For a valid review, the runner writes `_round.md.pending` with the checked verdict and the reviewer's original JSON key order. It writes the decoded object to `_review.json`, renames the pending log to `_round.md`, then marks the round `completed` in `_state.json`. A failure to write the review or publish the log is an `internal_error`.
 
 `_state.json` is always written last, so a round that says `completed` has its outcome on disk. Along the way the runner records its own pid (`runner_pid`) and, once the reviewer has started, the reviewer's (`reviewer_pid`) in `_state.json`, for the operator to read. At finish it records `outlived_server`: true when the server that prepared the round, named by `server_pid` in `_run.json`, is no longer the runner's parent. A round that outlived its server is one the old in-memory design would have lost. The runner releases the lock when it exits.
 
@@ -77,9 +77,9 @@ Every round is bounded by `reviewer.timeout` (default `20m`). When the deadline 
 
 ### Failed rounds stay
 
-A round that was started keeps its directory and its number, whatever happened to it. Round 2 fails, stays on disk as failed, and the retry is round 3. The failure is recorded in `_state.json`; the reviewer's output, if any, is in `_raw.txt` beside it. `collect_round` on a failed round returns that failure, from disk, for as long as the directory exists. The synopsis lists failed rounds with the rest.
+A round that was started keeps its directory and its number, whatever happened to it. Round 2 fails, stays on disk as failed, and the retry is round 3. The runner records the failure in `_state.json`. `collect_round` on a failed round returns that failure, from disk, for as long as the directory exists. The synopsis lists failed rounds with the rest.
 
-The stored error is kept small. `details.cause` is cut to 8 KiB with a marker saying so, and raw reviewer output is never stored in an error; `details.raw_path` points at `_raw.txt` instead.
+The stored error is kept small. `details.cause` is cut to 8 KiB with a marker saying so, and raw reviewer output is never stored in an error. When the runner saves output, `details.raw_path` points at `_raw.txt`. If that write fails, `details.raw_write_error` records why.
 
 ## The Runner Lock
 
