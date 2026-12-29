@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.3.1
+
 CHANGE: **CI no longer uploads artifacts for pull requests or pushes to branches other than `main`.** It still tests, builds and checks the archive on those runs. Pushes to `main` and `v*` tags upload the Linux amd64 archive with a `build.json` record so `push feed` can verify and distribute Mercurius. On a tag, CI attaches the same archive to a draft release.
 
 FEATURE: `start_review_round` accepts artifact paths relative to the directory containing `mercurius.yaml`. Each artifact needs only a `path` when its filename works as a snapshot name. Names can contain internal spaces. Use `name` to override a duplicate or reserved filename. Existing absolute paths and explicit names still work.
