@@ -1533,6 +1533,8 @@ func (h *harness) waitDone(roundDir string) {
 	for {
 		state, err := store.ReadState(roundDir)
 		if err == nil && state.State != store.RoundRunning {
+			// the runner publishes the final state before it releases the lock.
+			h.launcher.Wait()
 			return
 		}
 		if time.Now().After(deadline) {
