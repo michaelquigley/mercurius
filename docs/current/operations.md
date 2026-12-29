@@ -1,5 +1,24 @@
 # Operations and Troubleshooting
 
+## Installing CI Builds with Push
+
+[GitHub CI](../../.github/workflows/ci.yml) runs `make test`, builds Mercurius for Linux amd64 and checks the executable's version, commit and target. On pushes to `main` and `v*` tags it uploads `mercurius-linux-amd64`. The artifact holds `mercurius-linux-amd64.tar.gz`, containing `mercurius`, `build.json`, `README.md`, `CHANGELOG.md` and `LICENSE`.
+
+On a tag, CI also attaches the same archive as `mercurius-<tag>-linux-amd64.tar.gz` to a draft release. A rerun replaces the asset on a draft and refuses a release it finds published. Wait for the job to finish before publishing.
+
+After the first successful upload with `build.json`, add this entry under `feeds` in the [`push feed` config](https://github.com/michaelquigley/push/blob/v0.2.2/docs/current/feed.md).
+
+```yaml
+- repository: michaelquigley/mercurius
+  workflow: ci.yml
+  binary: mercurius
+  ci: mercurius-ci
+```
+
+The CI source follows the highest numbered successful run with an eligible artifact. A tag build qualifies while its release is still a draft. For published releases, add `release: mercurius-release` to that entry once the release marked Latest includes `build.json`. The v0.3.0 workflow omitted that record.
+
+On each client, follow one of `mercurius-ci`, `mercurius-release` or the manual `make push` entry `mercurius` per install directory. All three install the same filename. Run `mercurius version` at the path your MCP client launches and restart the server between sessions after an update.
+
 ## Monitor a Running Round
 
 `start_review_round` returns a `monitor_command`. Run it in a terminal:
@@ -105,7 +124,7 @@ Hazards the current design leaves open on purpose:
 - **A reviewer's own children can outlive it.** The timeout kills the reviewer's whole process group. Two other paths do not: when the runner dies, the parent-death signal reaches the reviewer and not the processes it started; and when the reviewer exits on its own leaving a child behind, the wait delay closes the output pipes and moves on without killing anything.
 - **A harness that kills by control group still kills the runner.** The runner's own session and process group escape a group kill and a hangup aimed at the server. They do not escape a cgroup being torn down, as a service manager does when it stops a unit.
 - **A dead runner leaves reviewer scratch behind.** The codex reviewer's temporary `CODEX_HOME` in the round directory (`.codex-home-*`) is removed on a normal return and not when the runner is killed. It holds symlinks, not copies.
-- **A machine file from a newer build is refused.** Session and round files are read strictly, so a file carrying a field this build does not know answers `internal_error` naming the file, the same as a malformed one. Sessions are short-lived and one build serves an arc, so files are not expected to cross versions.
+- **An update can mix builds in one session.** Replacing the executable leaves a running server and any active round on their original builds. The server starts the next round from the same path, which can now point at a newer build. Session and round files are read strictly, so a field the reader does not know causes an `internal_error` naming the file. If a change affects those files, update between sessions and restart the server before opening another.
 - **The stored reviewer output is not the reviewer's bytes.** `_review.json` and `collect_round` hold the reviewer's object decoded and written back with sorted keys. Its content is exact, numbers and nulls included; its layout is not what the reviewer printed. `_round.md` shows the reviewer's own bytes.
 - **A config key meant for another tool is refused.** An unknown key in either config file is an error, with no way to mark one as deliberate.
 - **A launch can be refused for a moment by a check.** A server marking a dead round, or a monitor looking at one, holds the lock briefly. The retry covers it; a launch that still loses says `conflict` and succeeds when repeated.

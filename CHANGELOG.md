@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+CHANGE: **CI no longer uploads artifacts for pull requests or pushes to branches other than `main`.** It still tests, builds and checks the archive on those runs. Pushes to `main` and `v*` tags upload the Linux amd64 archive with a `build.json` record so `push feed` can verify and distribute Mercurius. On a tag, CI attaches the same archive to a draft release.
+
 ## v0.3.0
 
 CHANGE: **Tool results no longer tell the calling agent what to do next.** `next_action` is gone from the `start_review_round`, `collect_round`, and `record_round_notes` results and from the `details` of a launch `conflict`, and `triage.guidance` is gone from `collect_round`. A client that requires any of these fields breaks. The facts stay: state, reviewer and source, `monitor_command`, the running round's details, and the structured triage. A launch refused while the lock's note cannot be read now has empty `details`. How to present findings, when to pause, and whether to run another round are for the agent and its operator. Existing sessions, logs, notes, and synopses need no migration.

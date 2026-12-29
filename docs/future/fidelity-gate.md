@@ -26,7 +26,7 @@ The class of miss this targets is the one that survives the entire pipeline — 
 
 The instinct is to call this a retrospective — review the implementation against the plan once the work is done, and learn for next time. That framing loses most of the value. A post-mortem is run after the outcome is fixed; its only product is notes. A fidelity gate runs while the outcome can still change: *does this diff realize the plan, and if it drifted, fix it before it merges.* The per-implementation protection is the main event. The cross-project learning — were the escalations forced or avoidable — is a byproduct harvested from the gate's records, not its reason for existing.
 
-This also fixes the timing. The design-build pipeline deletes the spec and work order once implementation is realized; their value migrates into `docs/current/` and the code. A literal post-mortem would run after its own evidence had been removed. The gate must fire *before* that teardown, while spec, work order, and the diff all still coexist — as the closing step of implementation, the last check before the intent documents are retired. That it has to run while the plan is still alive to check against is itself the tell that it is a gate and not an autopsy.
+We could try the [implementation divergence review](implementation-divergence-review/index.md) by hand on a single stage. The design, plan and stage files stay with a roadmap item through evaluation. The reason to compare them with the diff early is that the change is still easy to correct. The same documents are available later if a problem first shows up in use.
 
 ## The anchor
 
@@ -60,7 +60,7 @@ The gate runs on the same harness as every other mode — a fresh ephemeral revi
 - The reviewer's posture is fidelity, not taste: *does this diff realize the work order; where it departs, is the departure a forced divergence the plan should absorb, or an infidelity the code should correct?* It is explicitly not a general code review — bugs and style are `/code-review`'s job; this round judges plan-versus-realization only, and scoping it tightly is what keeps it from sprawling into one.
 - Output reuses the current schema. Findings are infidelities and divergences rather than design defects; `disposition` (`fixed` / `deferred` / `rejected`) carries the same weight, with the forced-versus-avoidable judgment recorded in the note.
 - The round log records the round as a fidelity round and identifies the diff baseline, the same way a diff round identifies its snapshot.
-- It runs as the closing gate of implementation, before the `docs/future/` artifacts are retired — the last point at which the plan still exists to check against.
+- A comparison at the end of implementation would cover the whole change. A comparison during a stage would need to account for work assigned to later stages.
 
 ## Sharpenings
 

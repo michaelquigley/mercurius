@@ -1,6 +1,6 @@
 # Web monitor and trajectory analytics
 
-The current `mercurius monitor` CLI prints a session's state and each round's state, and can wait for a running round to finish. It works, but the shape is wrong for what's actually happening in a review session: a sequence of rounds with structured findings, accumulating decisions, severity composition that decays over time, and side files (snapshots, prompt logs, decisions log) the operator wants to navigate.
+The current `mercurius monitor` CLI prints a session's state and each round's state, and can wait for a running round to finish. The synopsis brings findings and decisions together at close. Comparing drafts still means opening individual snapshots and prompt logs.
 
 An early round of feedback on mercurius proposed a "richer convergence signal", and the trajectory framing is the same problem viewed from a different angle. The valuable signal is not "is this round done?" but "how is the severity character of findings shifting across rounds?" That's hard to encode in a JSON `convergence` field and unreadable in a CLI tail. It's easy to read in a chart.
 
@@ -38,7 +38,7 @@ The web app watches `.mercurius/` directories under a configured root, parses on
 ## What it surfaces
 
 - **Session list**: all known sessions across configured roots, with status, round count, latest verdict.
-- **Session detail**: round timeline, per-round findings and advisories, decisions log, links into snapshots and prompt logs.
+- **Session detail**: round timeline, per-round findings and advisories, recorded decisions, links into snapshots and prompt logs.
 - **Round detail**: findings table sorted by severity, advisory list, dispositions, artifact diff between snapshots, prompt log viewer.
 - **Trajectory analytics panel**: severity composition over rounds, domain shift, recurrence rate, advisory-to-blocker ratio.
 - **Cross-session views** (later): comparing fresh-start vs continued sessions on the same artifacts.
@@ -47,7 +47,7 @@ The web app watches `.mercurius/` directories under a configured root, parses on
 
 That "richer convergence signal" proposal becomes concrete in this UI:
 
-- **Severity composition per round.** Counts of blocker / major / minor over rounds. The decay curve is the readiness signal.
+- **Severity composition per round.** Show counts of blocker, major and minor concerns alongside blocking questions. Rounds can cover different artifacts, reviewers and finding limits, so a drop in counts alone says little about readiness.
 - **Domain shift.** Each finding gets a domain tag (architectural / spec / polish / wording). Tags are LLM-inferable from finding location and title at collect time, or applied manually.
 - **Recurrence detection.** Findings whose `claim` or `topic` matches a prior round's finding (similarity over text). Surfaces "we keep raising this even though it's been adjudicated."
 - **Advisory ratio.** As a session converges, advisory_notes share rises relative to blocking findings.
@@ -66,4 +66,4 @@ These run in the web server with no broker changes. They read the same JSON the 
 
 The web app is real infrastructure (long-running process, web frontend, asset pipeline) separable from the protocol-shape changes mercurius is otherwise iterating on. Folding it into a smaller bundle would obscure both. Splitting keeps the smaller bundles tight and gives the web monitor the design attention it needs.
 
-Pickup order: after the review-loop ergonomics bundle (review_focus override, advisory refs, fixed disposition, next_finding by severity, prompt preview, docs reframes) lands. None of those depend on this; this depends on none of those.
+The original sketch deferred the monitor until after the review-loop ergonomics work. The proposed file reader has no dependency on that work.

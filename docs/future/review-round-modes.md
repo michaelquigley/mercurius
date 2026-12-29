@@ -13,11 +13,11 @@ The discipline is the same across all of them: earn each mode on real arcs befor
 
 ## Panel Mode
 
-Panel mode would allow a session to select multiple reviewers for each round.
+The [quorums item](quorums/index.md) explores giving several reviewers the same snapshot. This sketch predates the move to one reviewer configured per installation. Today `open_session` takes no arguments and the broker resolves the reviewer anew for each round.
 
 Expected shape:
 
-- `open_session.reviewers` may name more than one configured reviewer.
+- A panel would need a way to select multiple reviewers. The original proposal put that choice in `open_session.reviewers`.
 - Broker dispatches reviewers in parallel.
 - Each reviewer returns an independent output matching the review schema.
 - `collect_round.reviewers` contains all reviewer outputs distinctly.
@@ -29,8 +29,8 @@ Main reason to add this: cross-reviewer disagreement is useful signal for high-s
 Open design questions:
 
 - How to budget findings across reviewers.
-- Whether convergence should consider reviewer agreement.
-- Whether panels should be configured per project or per session.
+- What the caller receives if only some reviewers finish successfully.
+- Where the operator chooses a panel and when that choice takes effect.
 - Whether mixed model families are worth the added cost.
 
 ## Diff / Drift Rounds
@@ -48,14 +48,14 @@ Expected shape:
 
 Sharpenings:
 
-- **Diff against the decisions log, not just the two versions.** A raw before/after diff flags everything, because the artifacts are *supposed* to change across an arc. The signal that matters is drift that *no recorded decision explains* — cross-reference the textual delta against the round notes/decisions and surface only the unexplained changes. That is the dangerous kind: a late edit that quietly contradicted an early decision nobody revisited.
+- **Read the intervening round notes.** A late edit can quietly contradict an early decision nobody revisited. A comparison could use each round's optional notes and decisions to explain changes. A missing note leaves a question open. The broker has no session-wide decisions log.
 - **Surface for deliberation, not auto-revert.** Divergence from the baseline is a flag to discuss, not an error to correct. Intent is allowed to evolve — sometimes the original was wrong. The round's job is to make the shift visible, not to regress toward the baseline.
 - **It is a distinct posture, not code review.** It judges self-consistency across versions — no code needed, just the two snapshots plus the decision trail. It is the temporal twin of the planning agent's pre-handoff self-audit: that pass checks consistency across *sections of one version*; the diff round checks consistency across *versions over time*, with the baseline as a fixed reference the human self-audit never re-reads.
 
 Open design questions:
 
-- Baseline: round 1 snapshot or session-open snapshot? (Round 1 has the first reviewed form; session-open may predate the first real draft.)
-- Trigger: manual only, convergence-heuristic suggested, or run once at close before the synopsis is sealed? (Close is attractive — it is the last gate before the arc is sealed, exactly when confirming intent held is most valuable.)
+- Which earlier round should supply the baseline? Snapshots begin with the first round. The artifacts can differ from one round to the next.
+- When would a comparison be useful enough to request? One possibility is just before closing a session.
 - Whether diff rounds consume the normal finding budget.
 
 ## Completeness Rounds (what did we miss?)

@@ -20,7 +20,7 @@ A round whose runner dies is recorded as failed with the reason `runner_lost`, a
 
 ## A record of rescued rounds across arcs
 
-A round that finished after its server died is marked `outlived_server`, and the synopsis counts those for one session. Nothing tallies them across sessions or projects, because session directories are deleted when an arc closes and a durable tally would need a home outside the project, which mercurius does not have.
+A round that finished after its server died is marked `outlived_server`, and the synopsis counts those for one session. Closing leaves session directories on disk. A reader could count rescued rounds across the sessions still present. A tally that survives manual cleanup would need a home of its own.
 
 The trigger to revisit: wanting to know how often the detached runner earns its keep, beyond what a single synopsis shows.
 
@@ -47,6 +47,5 @@ The trigger to revisit: a build for another platform.
 ## Related
 
 - `docs/current/operations.md` — the residuals the shipped design leaves open on purpose.
-- `docs/future/bind-project-data-through-dd/index.md` — moving the on-disk files, the MCP payloads, and the review-output parse onto `dd`.
 - `fidelity-gate.md` — leans on the standing refusal to keep a queryable corpus of past sessions, which this work left intact.
 - `web-monitor-and-trajectory.md` — reads the on-disk session and round files as its substrate.

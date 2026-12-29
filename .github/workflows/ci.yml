@@ -7,7 +7,7 @@ on:
   pull_request:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test:
@@ -36,8 +36,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: fetch push ci scripts
-        run: git clone --branch v0.2.1 --depth 1 https://github.com/michaelquigley/push.git _push
+      - name: checkout push ci scripts
+        uses: actions/checkout@v6
+        with:
+          repository: michaelquigley/push
+          ref: '65cfb29f3324c4cfb1039f48aa9b954688b838b0' # v0.2.2
+          path: _push
 
       - name: setup go
         uses: actions/setup-go@v6
@@ -53,39 +57,48 @@ jobs:
           LDFLAGS=$(_push/ci/ldflags.sh)
           go build -ldflags "${LDFLAGS}" -o mercurius ./cmd/mercurius
 
-      - name: verify stamp
-        run: |
-          out=$(./mercurius version)
-          if [ -z "${out}" ] || printf '%s\n' "${out}" | grep -F '[developer build]'; then
-            printf '%s\n' "${out}"
-            exit 1
-          fi
+      - name: check the stamp and archive
+        run: _push/ci/archive.sh ./mercurius README.md CHANGELOG.md LICENSE
 
-      - name: package artifact
-        run: tar -czf mercurius-linux-amd64.tar.gz mercurius README.md CHANGELOG.md LICENSE
-
+      # push feed sees only the short ref name when it lists runs. a branch
+      # named v2 must never supply the artifact it expects from a tag.
       - name: upload artifact
+        if: >-
+          github.event_name == 'push' && !github.event.deleted &&
+          (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         uses: actions/upload-artifact@v4
         with:
           name: mercurius-linux-amd64
           path: mercurius-linux-amd64.tar.gz
+          if-no-files-found: error
+          overwrite: true
 
   release:
     runs-on: ubuntu-latest
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    if: github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     steps:
       - name: download artifact
         uses: actions/download-artifact@v4
         with:
           name: mercurius-linux-amd64
 
-      - name: name archive with ref tag
-        run: mv mercurius-linux-amd64.tar.gz "mercurius-${{ github.ref_name }}-linux-amd64.tar.gz"
-
-      - name: draft release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: mercurius-${{ github.ref_name }}-linux-amd64.tar.gz
-          fail_on_unmatched_files: true
-          draft: true
+      - name: attach the same archive to a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eo pipefail
+          archive="mercurius-${GITHUB_REF_NAME}-linux-amd64.tar.gz"
+          mv mercurius-linux-amd64.tar.gz "$archive"
+          # only a successful lookup with no matching tag permits creation.
+          draft=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
+            jq -r --arg tag "$GITHUB_REF_NAME" '.[] | select(.tag_name == $tag) | .draft')
+          case "$draft" in
+            false) printf "release '%s' is already published\n" "$GITHUB_REF_NAME" >&2; exit 1 ;;
+            true) gh release upload "$GITHUB_REF_NAME" "$archive" --clobber ;;
+            '') gh release create "$GITHUB_REF_NAME" "$archive" --draft --verify-tag --title "$GITHUB_REF_NAME" ;;
+            *) printf "unexpected release status for '%s'\n" "$GITHUB_REF_NAME" >&2; exit 1 ;;
+          esac
